@@ -23,7 +23,7 @@ namespace Rise
             Data.NearestLandmark("army", pos, 22f) ?? Data.NearestLandmark("navy", pos, 22f) ??
             Data.NearestLandmark("cbn", pos, 20f) ?? Data.NearestLandmark("efcc", pos, 20f) ??
             Data.NearestLandmark("hospital", pos, 16f) ?? Data.NearestLandmark("airport", pos, 22f) ??
-            Data.NearestLandmark("museum", pos, 15f) ?? Data.NearestLandmark("market", pos, 16f) ??
+            Data.NearestLandmark("theatre", pos, 18f) ?? Data.NearestLandmark("museum", pos, 15f) ?? Data.NearestLandmark("market", pos, 16f) ??
             Data.NearestLandmark("warehouse", pos, 16f) ?? Data.NearestLandmark("garage", pos, 16f) ??
             Data.NearestLandmark("rail", pos, 16f) ?? Data.NearestLandmark("checkpoint", pos, 16f) ??
             Data.NearestLandmark("service", pos, 14f);
@@ -57,6 +57,7 @@ namespace Rise
             "efcc" => $"ENTER {p.shortName} · ANTI-GRAFT COMMAND",
             "hospital" => $"ENTER {p.shortName} · MEDICAL CARE",
             "airport" => $"ENTER {p.shortName} · FLIGHT TERMINAL",
+            "theatre" => $"ENTER {p.shortName} · ARTS & GALA HALL",
             "museum" => $"VISIT {p.shortName} · HERITAGE TOUR",
             "market" => $"ENTER {p.shortName} · TRADE & SUPPLY",
             "warehouse" => $"ENTER {p.shortName} · DEPOT & HAULAGE",
@@ -77,7 +78,7 @@ namespace Rise
                 case "cafe": OpenCafeMenu(p); break;
                 case "pitch": OpenFootballMenu(p); break;
                 case "school": OpenSchoolMenu(p); break;
-                case "bank": AppBank(); break;
+                case "bank": OpenBankPlaceMenu(p); break;
                 case "venue": OpenVenueMenu(p); break;
                 case "owambe": OpenOwambeMenu(p); break;
                 case "worship": OpenWorshipMenu(p); break;
@@ -90,6 +91,7 @@ namespace Rise
                 case "efcc": OpenEfccMenu(p); break;
                 case "hospital": OpenHospitalMenu(p); break;
                 case "airport": OpenAirportMenu(p); break;
+                case "theatre":
                 case "museum": OpenMuseumMenu(p); break;
                 case "market": OpenMarketMenu(p); break;
                 case "warehouse": OpenDepotMenu(p); break;
@@ -105,11 +107,28 @@ namespace Rise
         // ---- enterable building interiors, indoor activities & indoor missions ----
         static readonly Vector3 RoomCenter = new Vector3(0f, 160f, 0f);
         GameObject interiorRoot;
+        Transform interiorCeilingFan;
+        readonly System.Collections.Generic.List<Material> interiorMaterials = new System.Collections.Generic.List<Material>();
         Vector3 interiorOutdoorPos;
         float interiorOutdoorYaw;
         string interiorName, interiorKind;
         System.Action interiorService;
         public bool InInterior => interiorRoot != null;
+        public Vector3 OutdoorFocusPosition => InInterior ? interiorOutdoorPos : Focus.position;
+        public string InteriorName => interiorName;
+
+        void DestroyInteriorRoot()
+        {
+            interiorCeilingFan = null;
+            if (interiorRoot != null)
+            {
+                Destroy(interiorRoot);
+                interiorRoot = null;
+            }
+            for (int i = 0; i < interiorMaterials.Count; i++)
+                if (interiorMaterials[i] != null) Destroy(interiorMaterials[i]);
+            interiorMaterials.Clear();
+        }
 
         public class IndoorStation
         {
@@ -179,8 +198,7 @@ namespace Rise
             }
             else
             {
-                Destroy(interiorRoot);
-                interiorRoot = null;
+                DestroyInteriorRoot();
             }
             interiorName = name;
             interiorKind = kind;
@@ -189,143 +207,356 @@ namespace Rise
 
             interiorRoot = new GameObject("Interior " + name);
             var lit = ShaderLib.Lit;
-            Material Mat(Color c) { var m = new Material(lit) { color = c }; m.SetFloat("_Smoothness", 0.2f); return m; }
-            void RoomBox(string n, Vector3 localPos, Vector3 scale, Color c, bool col = true)
+
+            Material PbrRoomMat(Color c, Texture2D albedo = null, Texture2D normal = null, Vector2? tiling = null, float smoothness = 0.28f, float metallic = 0f, float bumpScale = 1f, Color? emission = null)
+            {
+                var m = new Material(lit) { color = c };
+                if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", c);
+                if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", smoothness);
+                if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", metallic);
+                Vector2 uvScale = tiling ?? Vector2.one;
+                if (albedo != null)
+                {
+                    m.mainTexture = albedo;
+                    m.mainTextureScale = uvScale;
+                    if (m.HasProperty("_BaseMap"))
+                    {
+                        m.SetTexture("_BaseMap", albedo);
+                        m.SetTextureScale("_BaseMap", uvScale);
+                    }
+                }
+                if (normal != null && m.HasProperty("_BumpMap"))
+                {
+                    m.EnableKeyword("_NORMALMAP");
+                    m.SetTexture("_BumpMap", normal);
+                    m.SetTextureScale("_BumpMap", uvScale);
+                    if (m.HasProperty("_BumpScale")) m.SetFloat("_BumpScale", bumpScale);
+                }
+                if (emission.HasValue)
+                {
+                    m.EnableKeyword("_EMISSION");
+                    m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
+                    if (m.HasProperty("_EmissionColor")) m.SetColor("_EmissionColor", emission.Value);
+                }
+                interiorMaterials.Add(m);
+                return m;
+            }
+
+            Material Mat(Color c, float smoothness = 0.28f, float metallic = 0f, Color? emission = null) =>
+                PbrRoomMat(c, null, null, null, smoothness, metallic, 1f, emission);
+
+            GameObject RoomBoxMat(string n, Vector3 localPos, Vector3 scale, Material mat, bool col = true, Transform parent = null)
             {
                 var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                go.name = n; go.transform.SetParent(interiorRoot.transform, false);
-                go.transform.position = RoomCenter + localPos; go.transform.localScale = scale;
-                go.GetComponent<MeshRenderer>().sharedMaterial = Mat(c);
+                go.name = n;
+                go.transform.SetParent(parent != null ? parent : interiorRoot.transform, false);
+                if (parent == null) go.transform.position = RoomCenter + localPos;
+                else go.transform.localPosition = localPos;
+                go.transform.localScale = scale;
+                go.GetComponent<MeshRenderer>().sharedMaterial = mat;
                 if (!col) Destroy(go.GetComponent<Collider>());
+                return go;
             }
+
+            void RoomBox(string n, Vector3 localPos, Vector3 scale, Color c, bool col = true, float smoothness = 0.28f, Color? emission = null) =>
+                RoomBoxMat(n, localPos, scale, Mat(c, smoothness, 0f, emission), col);
+
+            bool SpawnGlb(string subpath, string objName, Vector3 localPos, Vector3 targetSize, float yaw = 0f, bool col = true) =>
+                Entities.CharacterRig.InstantiateGlb(subpath, objName, RoomCenter + localPos, targetSize, interiorRoot.transform, yaw, col) != null;
+
+            var roomFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             void RoomLabel(string text, Vector3 localPos, Color col)
             {
                 var lgo = new GameObject("Label " + text);
                 lgo.transform.SetParent(interiorRoot.transform, false);
                 lgo.transform.position = RoomCenter + localPos;
+                lgo.transform.rotation = Quaternion.Euler(0f, 180f, 0f);
                 var tm = lgo.AddComponent<TextMesh>();
-                tm.text = text; tm.characterSize = 0.11f; tm.fontSize = 36;
+                tm.text = text; tm.font = roomFont; tm.characterSize = 0.036f; tm.fontSize = 36; tm.fontStyle = FontStyle.Bold;
                 tm.anchor = TextAnchor.MiddleCenter; tm.alignment = TextAlignment.Center;
                 tm.color = col;
+                lgo.GetComponent<MeshRenderer>().sharedMaterial = roomFont.material;
+                lgo.AddComponent<Entities.FacingLabel>();
+            }
+
+            void AddRoomLight(string lName, Vector3 localPos, Color col, float intensity, float range)
+            {
+                var lgo = new GameObject(lName);
+                lgo.transform.SetParent(interiorRoot.transform, false);
+                lgo.transform.position = RoomCenter + localPos;
+                var lt = lgo.AddComponent<Light>();
+                lt.type = LightType.Point;
+                lt.color = col;
+                lt.intensity = intensity;
+                lt.range = range;
+                lt.shadows = LightShadows.None;
             }
 
             bool home = kind == "home";
             bool club = kind == "venue" || kind == "owambe";
-            Color floorCol = home ? new Color(0.42f, 0.31f, 0.22f) : club ? new Color(0.16f, 0.11f, 0.22f) : new Color(0.48f, 0.45f, 0.40f);
-            Color wallCol = club ? new Color(0.24f, 0.15f, 0.32f) : new Color(0.82f, 0.78f, 0.70f);
-            Color trimCol = club ? new Color(0.78f, 0.22f, 0.85f) : new Color(0.38f, 0.28f, 0.20f);
-            RoomBox("Floor", new Vector3(0f, -0.1f, 0f), new Vector3(home ? 14f : 18f, 0.2f, home ? 12f : 16f), floorCol);
-            RoomBox("Ceiling", new Vector3(0f, 4.2f, 0f), new Vector3(home ? 14f : 18f, 0.2f, home ? 12f : 16f), club ? new Color(0.14f, 0.10f, 0.20f) : new Color(0.88f, 0.86f, 0.82f));
-            float hw = home ? 7f : 9f, hd = home ? 6f : 8f;
-            RoomBox("NorthWall", new Vector3(0f, 2f, -hd), new Vector3(hw * 2f, 4.2f, 0.3f), wallCol);
-            RoomBox("SouthWall", new Vector3(0f, 2f, hd), new Vector3(hw * 2f, 4.2f, 0.3f), wallCol);
-            RoomBox("WestWall", new Vector3(-hw, 2f, 0f), new Vector3(0.3f, 4.2f, hd * 2f), wallCol);
-            RoomBox("EastWall", new Vector3(hw, 2f, 0f), new Vector3(0.3f, 4.2f, hd * 2f), wallCol);
-            // Wall wainscoting / neon club cornice strips & central carpet runner
-            RoomBox("NorthTrim", new Vector3(0f, 3.1f, -hd + 0.18f), new Vector3(hw * 1.9f, 0.14f, 0.08f), trimCol, false);
-            RoomBox("WestTrim", new Vector3(-hw + 0.18f, 3.1f, 0f), new Vector3(0.08f, 0.14f, hd * 1.9f), trimCol, false);
-            RoomBox("EastTrim", new Vector3(hw - 0.18f, 3.1f, 0f), new Vector3(0.08f, 0.14f, hd * 1.9f), trimCol, false);
-            RoomBox("CenterRug", new Vector3(0f, 0.02f, 1.2f), new Vector3(3.4f, 0.03f, 5.2f), club ? new Color(0.48f, 0.12f, 0.38f) : new Color(0.62f, 0.22f, 0.18f), false);
-            RoomBox("Door", new Vector3(0f, 1.1f, hd - 0.2f), new Vector3(1.4f, 2.2f, 0.18f), new Color(0.29f, 0.19f, 0.12f), false);
-            RoomLabel("EXIT TO STREET", new Vector3(0f, 2.5f, hd - 0.35f), new Color(0.55f, 0.95f, 0.65f));
-            RoomBox(home ? "Bed" : "Counter", new Vector3(0f, 0.55f, -2.4f), home ? new Vector3(3.2f, 0.8f, 2.2f) : new Vector3(5.6f, 1.1f, 1.4f), home ? new Color(0.75f, 0.28f, 0.24f) : club ? new Color(0.32f, 0.16f, 0.38f) : new Color(0.46f, 0.33f, 0.24f));
-            if (!home)
-            {
-                RoomBox("BackBarShelf", new Vector3(0f, 1.8f, -hd + 0.45f), new Vector3(5.4f, 2.0f, 0.45f), club ? new Color(0.22f, 0.10f, 0.28f) : new Color(0.35f, 0.25f, 0.18f), false);
-                RoomBox("BackBarGlow", new Vector3(0f, 2.2f, -hd + 0.70f), new Vector3(4.8f, 0.18f, 0.08f), trimCol, false);
-            }
-            RoomLabel(home ? "BED · SLEEP" : name.ToUpperInvariant(), new Vector3(0f, 1.65f, -2.4f), new Color(1f, 0.86f, 0.35f));
+            bool warmParquet = home || kind == "hotel" || kind == "worship" || kind == "museum" || kind == "theatre";
+            bool rubberFloor = kind == "gym";
 
-            // Left Wing: Context-Sensitive Indoor Activity Station
+            float hw = home ? 7.5f : 9.5f;
+            float hd = home ? 6.0f : 8.0f;
+            float ch = 4.4f;
+
+            // 1. Normal-Mapped PBR Floor, Plastered Walls & Recessed Coffered Ceiling
+            Material floorMat = warmParquet
+                ? PbrRoomMat(new Color(0.95f, 0.90f, 0.85f), ShaderLib.ParquetTex, ShaderLib.ParquetNormalTex, new Vector2(4.2f, 4.2f), 0.58f, 0.02f, 1.1f)
+                : club
+                    ? PbrRoomMat(new Color(0.24f, 0.18f, 0.34f), ShaderLib.MarbleTex, ShaderLib.MarbleNormalTex, new Vector2(4.8f, 4.8f), 0.82f, 0.18f, 0.9f)
+                    : rubberFloor
+                        ? PbrRoomMat(new Color(0.30f, 0.33f, 0.38f), ShaderLib.AsphaltTex, ShaderLib.AsphaltNormalTex, new Vector2(5.5f, 5.5f), 0.26f, 0.0f, 0.85f)
+                        : PbrRoomMat(new Color(0.96f, 0.95f, 0.92f), ShaderLib.MarbleTex, ShaderLib.MarbleNormalTex, new Vector2(4.6f, 4.6f), 0.74f, 0.04f, 0.95f);
+
+            Color wallTint = club ? new Color(0.22f, 0.15f, 0.32f)
+                : kind == "cafe" ? new Color(0.76f, 0.82f, 0.89f)
+                : (kind == "bank" || kind == "office" || kind == "airport" || kind == "hospital") ? new Color(0.91f, 0.92f, 0.94f)
+                : kind == "restaurant" ? new Color(0.95f, 0.88f, 0.80f)
+                : new Color(0.93f, 0.89f, 0.83f);
+            Material wallMat = PbrRoomMat(wallTint, ShaderLib.BrickTex, ShaderLib.BrickNormalTex, new Vector2(4.0f, 1.35f), 0.24f, 0f, 0.55f);
+
+            Color trimCol = club ? new Color(0.88f, 0.22f, 0.76f)
+                : (kind == "bank" || kind == "hotel" || kind == "worship") ? new Color(0.46f, 0.33f, 0.20f)
+                : new Color(0.36f, 0.26f, 0.18f);
+            Material skirtingMat = Mat(club ? new Color(0.12f, 0.10f, 0.18f) : trimCol, 0.45f);
+            Material ceilingMat = Mat(club ? new Color(0.12f, 0.09f, 0.18f) : new Color(0.94f, 0.93f, 0.90f), 0.22f);
+
+            Color coveGlow = club ? new Color(1.6f, 0.25f, 1.25f)
+                : (kind == "cafe" || kind == "bank" || kind == "hospital" || kind == "airport" || kind == "mall") ? new Color(0.85f, 1.02f, 1.22f)
+                : new Color(1.28f, 0.96f, 0.58f);
+            Material coveMat = Mat(Color.white, 0.4f, 0f, coveGlow);
+
+            RoomBoxMat("Floor", new Vector3(0f, -1.0f, 0f), new Vector3(hw * 2f + 2f, 2.0f, hd * 2f + 2f), floorMat);
+            RoomBoxMat("CeilingOuter", new Vector3(0f, ch + 0.1f, 0f), new Vector3(hw * 2f + 0.4f, 0.24f, hd * 2f + 0.4f), ceilingMat);
+            RoomBoxMat("CeilingCofferTray", new Vector3(0f, ch - 0.08f, 0f), new Vector3(hw * 1.45f, 0.14f, hd * 1.45f), ceilingMat, false);
+            RoomBoxMat("NorthCoveLed", new Vector3(0f, ch - 0.06f, -hd * 0.74f), new Vector3(hw * 1.46f, 0.05f, 0.08f), coveMat, false);
+            RoomBoxMat("SouthCoveLed", new Vector3(0f, ch - 0.06f, hd * 0.74f), new Vector3(hw * 1.46f, 0.05f, 0.08f), coveMat, false);
+            RoomBoxMat("WestCoveLed", new Vector3(-hw * 0.74f, ch - 0.06f, 0f), new Vector3(0.08f, 0.05f, hd * 1.46f), coveMat, false);
+            RoomBoxMat("EastCoveLed", new Vector3(hw * 0.74f, ch - 0.06f, 0f), new Vector3(0.08f, 0.05f, hd * 1.46f), coveMat, false);
+
+            RoomBoxMat("NorthWall", new Vector3(0f, ch * 0.5f, -hd), new Vector3(hw * 2f, ch + 0.2f, 0.3f), wallMat);
+            RoomBoxMat("SouthWall", new Vector3(0f, ch * 0.5f, hd), new Vector3(hw * 2f, ch + 0.2f, 0.3f), wallMat);
+            RoomBoxMat("WestWall", new Vector3(-hw, ch * 0.5f, 0f), new Vector3(0.3f, ch + 0.2f, hd * 2f), wallMat);
+            RoomBoxMat("EastWall", new Vector3(hw, ch * 0.5f, 0f), new Vector3(0.3f, ch + 0.2f, hd * 2f), wallMat);
+
+            // Baseboard skirting, crown molding & corner architectural pilasters
+            RoomBoxMat("SkirtNorth", new Vector3(0f, 0.09f, -hd + 0.17f), new Vector3(hw * 1.98f, 0.18f, 0.06f), skirtingMat, false);
+            RoomBoxMat("SkirtWest", new Vector3(-hw + 0.17f, 0.09f, 0f), new Vector3(0.06f, 0.18f, hd * 1.98f), skirtingMat, false);
+            RoomBoxMat("SkirtEast", new Vector3(hw - 0.17f, 0.09f, 0f), new Vector3(0.06f, 0.18f, hd * 1.98f), skirtingMat, false);
+            RoomBoxMat("CorniceNorth", new Vector3(0f, ch - 0.18f, -hd + 0.18f), new Vector3(hw * 1.96f, 0.14f, 0.08f), skirtingMat, false);
+            RoomBoxMat("CorniceWest", new Vector3(-hw + 0.18f, ch - 0.18f, 0f), new Vector3(0.08f, 0.14f, hd * 1.96f), skirtingMat, false);
+            RoomBoxMat("CorniceEast", new Vector3(hw - 0.18f, ch - 0.18f, 0f), new Vector3(0.08f, 0.14f, hd * 1.96f), skirtingMat, false);
+            foreach (float px in new[] { -hw + 0.22f, hw - 0.22f })
+                foreach (float pz in new[] { -hd + 0.22f, hd - 0.22f })
+                    RoomBoxMat("CornerPilaster", new Vector3(px, ch * 0.5f, pz), new Vector3(0.28f, ch, 0.28f), skirtingMat, false);
+
+            // Central woven runner rug (non-colliding) + Entry Door with glowing EXIT sign
+            Color rugCol = club ? new Color(0.42f, 0.10f, 0.36f)
+                : kind == "worship" ? new Color(0.62f, 0.12f, 0.14f)
+                : kind == "bank" ? new Color(0.14f, 0.26f, 0.42f)
+                : new Color(0.58f, 0.22f, 0.16f);
+            RoomBox("CenterRug", new Vector3(0f, 0.015f, 0.8f), new Vector3(3.2f, 0.025f, hd * 1.25f), rugCol, false, 0.15f);
+            RoomBox("DoorFrame", new Vector3(0f, 1.2f, hd - 0.18f), new Vector3(1.95f, 2.4f, 0.14f), trimCol, false, 0.4f);
+            RoomBox("ExitSignGlow", new Vector3(0f, 2.62f, hd - 0.22f), new Vector3(0.86f, 0.24f, 0.08f), new Color(0.12f, 0.85f, 0.38f), false, 0.5f, new Color(0.18f, 1.35f, 0.52f));
+            RoomLabel("EXIT TO STREET", new Vector3(0f, 2.95f, hd - 0.35f), new Color(0.55f, 0.98f, 0.68f));
+
+            // 2. Day/Night Backlit Frosted Architectural Windows (or Neon Acoustic Panels in Clubs)
+            bool isNight = Clock != null && Clock.IsNight;
+            Color winGlow = club ? new Color(0.15f, 1.25f, 1.55f)
+                : isNight ? new Color(0.20f, 0.28f, 0.52f)
+                : new Color(1.18f, 1.10f, 0.92f);
+            Material winGlassMat = Mat(club ? new Color(0.08f, 0.55f, 0.72f) : (isNight ? new Color(0.16f, 0.22f, 0.38f) : new Color(0.92f, 0.95f, 1.0f)), 0.82f, 0.1f, winGlow);
+            Material drapeMat = Mat(club ? new Color(0.18f, 0.10f, 0.26f) : new Color(0.82f, 0.76f, 0.68f), 0.18f);
+            float winZ1 = -hd * 0.42f, winZ2 = hd * 0.44f;
+            foreach (float side in new[] { -1f, 1f })
+            {
+                float wx = side * (hw - 0.16f);
+                foreach (float wz in new[] { winZ1, winZ2 })
+                {
+                    RoomBoxMat("WindowFrame", new Vector3(wx, 2.25f, wz), new Vector3(0.08f, 1.65f, 1.95f), skirtingMat, false);
+                    RoomBoxMat("WindowPane", new Vector3(wx + side * -0.02f, 2.25f, wz), new Vector3(0.04f, 1.48f, 1.76f), winGlassMat, false);
+                    RoomBoxMat("WindowMullionH", new Vector3(wx + side * -0.04f, 2.25f, wz), new Vector3(0.05f, 0.06f, 1.78f), skirtingMat, false);
+                    RoomBoxMat("WindowDraperyL", new Vector3(wx + side * -0.06f, 2.20f, wz - 0.92f), new Vector3(0.10f, 1.85f, 0.24f), drapeMat, false);
+                    RoomBoxMat("WindowDraperyR", new Vector3(wx + side * -0.06f, 2.20f, wz + 0.92f), new Vector3(0.10f, 1.85f, 0.24f), drapeMat, false);
+                }
+            }
+
+            // 3. Spinning 4-Blade Tropical Ceiling Fan + Frosted Globe Light
+            var fanPivot = new GameObject("CeilingFanRotor");
+            fanPivot.transform.SetParent(interiorRoot.transform, false);
+            fanPivot.transform.position = RoomCenter + new Vector3(0f, ch - 0.48f, 0.5f);
+            interiorCeilingFan = fanPivot.transform;
+            Material fanMetalMat = Mat(new Color(0.76f, 0.78f, 0.82f), 0.75f, 0.82f);
+            Material fanBladeMat = Mat(club ? new Color(0.18f, 0.18f, 0.24f) : new Color(0.38f, 0.23f, 0.14f), 0.52f);
+            RoomBoxMat("FanDownrod", new Vector3(0f, ch - 0.24f, 0.5f), new Vector3(0.08f, 0.48f, 0.08f), fanMetalMat, false);
+            RoomBoxMat("FanHub", Vector3.zero, new Vector3(0.38f, 0.14f, 0.38f), fanMetalMat, false, interiorCeilingFan);
+            RoomBoxMat("FanGlobe", new Vector3(0f, -0.12f, 0f), new Vector3(0.24f, 0.14f, 0.24f), coveMat, false, interiorCeilingFan);
+            RoomBoxMat("FanBladeN", new Vector3(0f, 0.01f, 0.78f), new Vector3(0.22f, 0.025f, 1.18f), fanBladeMat, false, interiorCeilingFan);
+            RoomBoxMat("FanBladeS", new Vector3(0f, 0.01f, -0.78f), new Vector3(0.22f, 0.025f, 1.18f), fanBladeMat, false, interiorCeilingFan);
+            RoomBoxMat("FanBladeE", new Vector3(0.78f, 0.01f, 0f), new Vector3(1.18f, 0.025f, 0.22f), fanBladeMat, false, interiorCeilingFan);
+            RoomBoxMat("FanBladeW", new Vector3(-0.78f, 0.01f, 0f), new Vector3(1.18f, 0.025f, 0.22f), fanBladeMat, false, interiorCeilingFan);
+
+            // 4. Focal North Wall Setpiece (Sculpted 3D Blender Interior GLBs per building kind)
+            float northZ = -hd + 1.45f;
+            if (home || kind == "hotel")
+            {
+                if (!SpawnGlb("Interiors/home_bed_wardrobe", "BedroomSuite", new Vector3(-0.85f, 0f, northZ), new Vector3(4.3f, 2.35f, 2.5f), 0f, true))
+                    RoomBox("Bed", new Vector3(-0.85f, 0.55f, northZ), new Vector3(3.2f, 0.8f, 2.2f), new Color(0.75f, 0.28f, 0.24f));
+                RoomLabel(home ? "BED · SLEEP TILL MORNING" : $"{name.ToUpperInvariant()} · SUITE BED", new Vector3(-0.85f, 2.25f, northZ + 0.3f), new Color(1f, 0.86f, 0.35f));
+
+                Vector3 tvLoungePos = new Vector3(hw - 2.35f, 0f, -hd + 1.85f);
+                SpawnGlb("Interiors/lounge_tv_sectional", "LivingTvLounge", tvLoungePos, new Vector3(3.2f, 1.65f, 2.7f), 0f, true);
+                RoomLabel("TV LOUNGE · RELAX", tvLoungePos + new Vector3(0f, 1.75f, 0f), new Color(0.52f, 0.88f, 1f));
+                IndoorStations.Add(new IndoorStation { Id = "watch_tv", Label = "Lagos TV Lounge", Prompt = "WATCH LAGOS TV LOUNGE (+25 STAMINA, +2 CHARISMA)", LocalPos = tvLoungePos + new Vector3(0f, 0f, 0.95f), OnInteract = () => DoIndoorActivity("watch_tv") });
+            }
+            else if (kind == "bank" || kind == "police")
+            {
+                if (!SpawnGlb("Interiors/bank_teller_vault", "BankVaultAndTeller", new Vector3(0f, 0f, northZ), new Vector3(4.9f, 2.65f, 2.2f), 0f, true))
+                    RoomBox("Counter", new Vector3(0f, 0.55f, -2.4f), new Vector3(5.6f, 1.1f, 1.4f), new Color(0.46f, 0.33f, 0.24f));
+                RoomLabel(name.ToUpperInvariant(), new Vector3(0f, 2.78f, northZ + 0.3f), new Color(1f, 0.86f, 0.35f));
+                SpawnGlb("Interiors/lounge_tv_sectional", "ExecutiveWaitingArea", new Vector3(hw - 2.35f, 0f, -hd + 1.85f), new Vector3(3.1f, 1.6f, 2.6f), 0f, true);
+            }
+            else if (kind == "restaurant")
+            {
+                if (!SpawnGlb("Interiors/restaurant_buka_set", "BukaFoodCounter", new Vector3(-1.1f, 0f, northZ), new Vector3(4.4f, 2.35f, 2.2f), 0f, true))
+                    RoomBox("Counter", new Vector3(0f, 0.55f, -2.4f), new Vector3(5.6f, 1.1f, 1.4f), new Color(0.76f, 0.22f, 0.18f));
+                SpawnGlb("Interiors/restaurant_buka_set", "DinerBoothEast", new Vector3(hw - 2.35f, 0f, -hd + 1.9f), new Vector3(3.2f, 1.95f, 2.1f), -90f, true);
+                RoomLabel($"{name.ToUpperInvariant()} · ORDER COUNTER", new Vector3(-1.1f, 2.55f, northZ + 0.3f), new Color(1f, 0.86f, 0.35f));
+            }
+            else if (kind == "worship")
+            {
+                if (!SpawnGlb("Interiors/worship_sanctuary_set", "SanctuaryAltarAndPews", new Vector3(0f, 0f, -hd + 2.15f), new Vector3(4.4f, 3.35f, 3.6f), 0f, true))
+                    RoomBox("Counter", new Vector3(0f, 0.55f, -2.4f), new Vector3(5.6f, 1.1f, 1.4f), new Color(0.46f, 0.33f, 0.24f));
+                RoomLabel($"{name.ToUpperInvariant()} · SANCTUARY ALTAR", new Vector3(0f, 3.15f, -hd + 1.6f), new Color(1f, 0.88f, 0.42f));
+            }
+            else if (club)
+            {
+                if (!SpawnGlb("Interiors/club_dj_stage", "AfrobeatsDjStage", new Vector3(0f, 0f, northZ), new Vector3(4.5f, 3.05f, 2.2f), 0f, true))
+                    RoomBox("DjStageFallback", new Vector3(0f, 0.65f, northZ), new Vector3(4.2f, 1.3f, 1.6f), new Color(0.18f, 0.12f, 0.26f));
+                RoomLabel($"{name.ToUpperInvariant()} · AFROBEATS DJ STAGE", new Vector3(0f, 3.18f, northZ + 0.2f), new Color(1f, 0.45f, 0.92f));
+                IndoorStations.Add(new IndoorStation { Id = "club_dj_set", Label = "DJ Turntables", Prompt = "SPIN GUEST AFROBEATS DJ SET (+₦18,000, +6 SOCIAL REP)", LocalPos = new Vector3(0f, 0f, northZ + 1.35f), OnInteract = () => DoClubbingActivity("club_dj_set") });
+            }
+            else if (kind == "cafe" || kind == "office")
+            {
+                if (!SpawnGlb("Interiors/cyber_server_desk", "NorthTechHubDesk", new Vector3(-0.9f, 0f, northZ), new Vector3(3.6f, 2.15f, 1.9f), 0f, true))
+                    RoomBox("Counter", new Vector3(0f, 0.55f, -2.4f), new Vector3(5.2f, 1.1f, 1.3f), new Color(0.22f, 0.30f, 0.40f));
+                SpawnGlb("Interiors/lounge_tv_sectional", "OfficeClientLounge", new Vector3(hw - 2.35f, 0f, -hd + 1.85f), new Vector3(3.1f, 1.6f, 2.6f), 0f, true);
+                RoomLabel(name.ToUpperInvariant(), new Vector3(-0.9f, 2.42f, northZ + 0.3f), new Color(0.55f, 0.90f, 1f));
+            }
+            else
+            {
+                RoomBox("ReceptionCounter", new Vector3(-0.8f, 0.54f, northZ + 0.25f), new Vector3(4.6f, 1.08f, 1.15f), trimCol, true, 0.52f);
+                RoomBox("ReceptionMarbleTop", new Vector3(-0.8f, 1.11f, northZ + 0.25f), new Vector3(4.72f, 0.08f, 1.24f), new Color(0.95f, 0.93f, 0.89f), false, 0.78f);
+                RoomBox("BackFeaturePanel", new Vector3(-0.8f, 2.05f, -hd + 0.28f), new Vector3(4.8f, 2.1f, 0.16f), trimCol, false, 0.45f);
+                RoomBoxMat("BackFeatureGlow", new Vector3(-0.8f, 2.95f, -hd + 0.38f), new Vector3(4.4f, 0.12f, 0.08f), coveMat, false);
+                SpawnGlb("Interiors/lounge_tv_sectional", "ConcourseVipLounge", new Vector3(hw - 2.35f, 0f, -hd + 1.85f), new Vector3(3.1f, 1.6f, 2.6f), 0f, true);
+                RoomLabel(name.ToUpperInvariant(), new Vector3(-0.8f, 2.38f, northZ + 0.25f), new Color(1f, 0.86f, 0.35f));
+            }
+
+            // 5. Left Wing: Context-Sensitive 3D Sculpted Activity Station
             Vector3 leftPos = new Vector3(-hw + 2.2f, 0f, 0.2f);
             if (home)
             {
-                RoomBox("KitchenCounter", leftPos + new Vector3(0f, 0.5f, 0f), new Vector3(1.6f, 1.0f, 2.4f), new Color(0.72f, 0.34f, 0.18f));
-                RoomLabel("KITCHEN · COOK JOLLOF", leftPos + new Vector3(0f, 1.55f, 0f), new Color(0.35f, 1f, 0.55f));
+                if (!SpawnGlb("Interiors/lagos_kitchen_unit", "LagosKitchenUnit", new Vector3(-hw + 0.78f, 0f, 0.2f), new Vector3(1.15f, 2.1f, 3.1f), 90f, true))
+                    RoomBox("KitchenCounter", leftPos + new Vector3(0f, 0.5f, 0f), new Vector3(1.6f, 1.0f, 2.4f), new Color(0.72f, 0.34f, 0.18f));
+                RoomLabel("KITCHEN · COOK JOLLOF", leftPos + new Vector3(-0.35f, 2.22f, 0f), new Color(0.35f, 1f, 0.55f));
                 IndoorStations.Add(new IndoorStation { Id = "cook_jollof", Label = "Kitchen Cooker", Prompt = "COOK JOLLOF & DODO (+45 STAMINA, +15 HEALTH)", LocalPos = leftPos, OnInteract = () => DoIndoorActivity("cook_jollof") });
             }
             else if (kind == "gym")
             {
-                RoomBox("BoxingRing", leftPos + new Vector3(0f, 0.25f, 0f), new Vector3(2.8f, 0.5f, 2.8f), new Color(0.78f, 0.18f, 0.18f));
-                RoomLabel("SPARRING RING", leftPos + new Vector3(0f, 1.55f, 0f), new Color(1f, 0.45f, 0.45f));
+                if (!SpawnGlb("Interiors/gym_boxing_ring", "ChampionshipBoxingRing", new Vector3(-hw + 2.35f, 0f, -0.2f), new Vector3(3.8f, 1.65f, 3.4f), 90f, true))
+                    RoomBox("BoxingRing", leftPos + new Vector3(0f, 0.25f, 0f), new Vector3(2.8f, 0.5f, 2.8f), new Color(0.78f, 0.18f, 0.18f));
+                RoomLabel("CHAMPIONSHIP SPARRING RING", leftPos + new Vector3(0.15f, 1.95f, -0.2f), new Color(1f, 0.45f, 0.45f));
                 IndoorStations.Add(new IndoorStation { Id = "indoor_boxing", Label = "Boxing Ring", Prompt = "SPAR IN BOXING RING (+4 STRENGTH, +₦4,000)", LocalPos = leftPos, OnInteract = () => DoIndoorActivity("indoor_boxing") });
             }
             else if (kind == "cafe")
             {
-                RoomBox("ServerRack", leftPos + new Vector3(0f, 0.9f, 0f), new Vector3(1.4f, 1.8f, 1.8f), new Color(0.16f, 0.26f, 0.38f));
-                RoomLabel("SERVER RACK · GIG", leftPos + new Vector3(0f, 2.1f, 0f), new Color(0.45f, 0.85f, 1f));
+                if (!SpawnGlb("Interiors/cyber_server_desk", "CyberServerWorkstation", new Vector3(-hw + 1.25f, 0f, 0.2f), new Vector3(1.85f, 2.1f, 3.1f), 90f, true))
+                    RoomBox("ServerRack", leftPos + new Vector3(0f, 0.9f, 0f), new Vector3(1.4f, 1.8f, 1.8f), new Color(0.16f, 0.26f, 0.38f));
+                RoomLabel("42U SERVER RACK · GIG", leftPos + new Vector3(-0.25f, 2.25f, 0f), new Color(0.45f, 0.85f, 1f));
                 IndoorStations.Add(new IndoorStation { Id = "cafe_server_fix", Label = "Server Terminal", Prompt = "DEBUG SERVER RACK (+₦8,000, +3 BUSINESS)", LocalPos = leftPos, OnInteract = () => DoIndoorActivity("cafe_server_fix") });
             }
             else if (kind == "bank" || kind == "police")
             {
-                RoomBox("AuditTerminal", leftPos + new Vector3(0f, 0.65f, 0f), new Vector3(1.6f, 1.3f, 1.6f), new Color(0.18f, 0.36f, 0.24f));
-                RoomLabel("FORENSIC AUDIT DESK", leftPos + new Vector3(0f, 1.7f, 0f), new Color(0.35f, 1f, 0.55f));
+                if (!SpawnGlb("Interiors/cyber_server_desk", "ForensicAuditWorkstation", new Vector3(-hw + 1.25f, 0f, 0.2f), new Vector3(1.85f, 2.1f, 3.1f), 90f, true))
+                    RoomBox("AuditTerminal", leftPos + new Vector3(0f, 0.65f, 0f), new Vector3(1.6f, 1.3f, 1.6f), new Color(0.18f, 0.36f, 0.24f));
+                RoomLabel("FORENSIC AUDIT DESK", leftPos + new Vector3(-0.25f, 2.25f, 0f), new Color(0.35f, 1f, 0.55f));
                 IndoorStations.Add(new IndoorStation { Id = "vault_audit", Label = "Audit Desk", Prompt = "AUDIT LEDGER TERMINAL (+₦12,000, +3 PUBLIC REP)", LocalPos = leftPos, OnInteract = () => DoIndoorActivity("vault_audit") });
             }
-            else if (kind == "venue" || kind == "owambe")
+            else if (club)
             {
-                RoomBox("DanceFloor", leftPos + new Vector3(0f, 0.08f, -1.2f), new Vector3(3.0f, 0.16f, 3.0f), new Color(0.65f, 0.12f, 0.55f));
-                RoomBox("DjBooth", leftPos + new Vector3(0f, 0.65f, -2.5f), new Vector3(2.2f, 1.3f, 0.9f), new Color(0.14f, 0.14f, 0.22f));
-                RoomLabel("AFROBEATS DANCEFLOOR & DJ BOOTH", leftPos + new Vector3(0f, 1.85f, -1.2f), new Color(1f, 0.45f, 0.92f));
+                RoomBox("DanceFloorBase", leftPos + new Vector3(0.2f, 0.04f, -1.3f), new Vector3(3.2f, 0.08f, 3.2f), new Color(0.18f, 0.08f, 0.26f), false, 0.78f);
+                RoomBox("DanceFloorNeonGrid", leftPos + new Vector3(0.2f, 0.085f, -1.3f), new Vector3(2.85f, 0.02f, 2.85f), new Color(0.85f, 0.16f, 0.72f), false, 0.85f, new Color(1.35f, 0.20f, 1.05f));
+                RoomLabel("AFROBEATS LED DANCEFLOOR", leftPos + new Vector3(0.2f, 1.85f, -1.3f), new Color(1f, 0.45f, 0.92f));
                 IndoorStations.Add(new IndoorStation { Id = "club_dance", Label = "Afrobeats Dancefloor", Prompt = "DANCE & HYPE DJ SET (+100% STAMINA, +4 SOCIAL REP)", LocalPos = leftPos + new Vector3(0f, 0f, -1.2f), OnInteract = () => DoClubbingActivity("club_dance") });
 
-                RoomBox("VipLounge", leftPos + new Vector3(0f, 0.45f, 2.0f), new Vector3(2.2f, 0.9f, 2.0f), new Color(0.75f, 0.58f, 0.14f));
-                RoomLabel("VIP BOTTLE SERVICE LOUNGE", leftPos + new Vector3(0f, 1.6f, 2.0f), new Color(1f, 0.86f, 0.28f));
+                if (!SpawnGlb("Interiors/lounge_tv_sectional", "VipDorimeBooth", new Vector3(-hw + 1.65f, 0f, 2.3f), new Vector3(2.5f, 1.55f, 2.9f), 90f, true))
+                    RoomBox("VipLounge", leftPos + new Vector3(0f, 0.45f, 2.0f), new Vector3(2.2f, 0.9f, 2.0f), new Color(0.75f, 0.58f, 0.14f));
+                RoomLabel("VIP DORIME BOTTLE LOUNGE", leftPos + new Vector3(0f, 1.75f, 2.2f), new Color(1f, 0.86f, 0.28f));
                 IndoorStations.Add(new IndoorStation { Id = "club_vip_bottles", Label = "VIP Lounge Table", Prompt = "POP VIP BOTTLES (₦25,000 → +10 SOCIAL, +6 BUSINESS REP)", LocalPos = leftPos + new Vector3(0f, 0f, 2.0f), OnInteract = () => DoClubbingActivity("club_vip_bottles") });
+
+                Vector3 clubSnookerPos = new Vector3(hw - 2.15f, 0f, -1.6f);
+                SpawnGlb("Interiors/snooker_ludo_set", "ClubSnookerTable", clubSnookerPos, new Vector3(2.2f, 1.05f, 2.9f), 0f, true);
+                RoomLabel("VIP SNOOKER & LUDO", clubSnookerPos + new Vector3(0f, 1.45f, 0f), new Color(0.35f, 1f, 0.55f));
+                IndoorStations.Add(new IndoorStation { Id = "indoor_snooker", Label = "Snooker & Ludo Table", Prompt = "PLAY SNOOKER & LUDO (+₦5,000, +3 SOCIAL REP)", LocalPos = clubSnookerPos, OnInteract = () => DoIndoorActivity("indoor_snooker") });
             }
             else
             {
-                RoomBox("SnookerTable", leftPos + new Vector3(0f, 0.45f, 0f), new Vector3(1.8f, 0.9f, 2.6f), new Color(0.12f, 0.48f, 0.24f));
-                RoomLabel("SNOOKER & LUDO TABLE", leftPos + new Vector3(0f, 1.45f, 0f), new Color(0.35f, 1f, 0.55f));
+                if (!SpawnGlb("Interiors/snooker_ludo_set", "SnookerAndLudoSet", new Vector3(-hw + 1.85f, 0f, 0.2f), new Vector3(2.2f, 1.05f, 2.9f), 0f, true))
+                    RoomBox("SnookerTable", leftPos + new Vector3(0f, 0.45f, 0f), new Vector3(1.8f, 0.9f, 2.6f), new Color(0.12f, 0.48f, 0.24f));
+                RoomLabel("SNOOKER & LUDO TABLE", leftPos + new Vector3(-0.2f, 1.48f, 0f), new Color(0.35f, 1f, 0.55f));
                 IndoorStations.Add(new IndoorStation { Id = "indoor_snooker", Label = "Snooker & Ludo Table", Prompt = "PLAY SNOOKER & LUDO (+₦5,000, +3 SOCIAL REP)", LocalPos = leftPos, OnInteract = () => DoIndoorActivity("indoor_snooker") });
             }
 
-            // Right Wing: Home Workout + Indoor Missions Board
+            // 6. Right Wing: Home Workout + Indoor Tactical Missions Console
             Vector3 rightPos = new Vector3(hw - 2.2f, 0f, 0.2f);
             if (home)
             {
-                RoomBox("WorkoutMat", rightPos + new Vector3(0f, 0.15f, -1.2f), new Vector3(1.8f, 0.3f, 1.8f), new Color(0.22f, 0.38f, 0.62f));
-                RoomLabel("HOME WORKOUT", rightPos + new Vector3(0f, 1.25f, -1.2f), new Color(0.45f, 0.85f, 1f));
-                IndoorStations.Add(new IndoorStation { Id = "home_workout", Label = "Workout Bench", Prompt = "HOME WORKOUT (+3 STRENGTH, +2 FITNESS)", LocalPos = rightPos + new Vector3(0f, 0f, -1.2f), OnInteract = () => DoIndoorActivity("home_workout") });
+                RoomBox("WorkoutMat", rightPos + new Vector3(0.3f, 0.04f, -0.7f), new Vector3(1.9f, 0.08f, 1.9f), new Color(0.16f, 0.34f, 0.58f), false, 0.32f);
+                RoomBox("WorkoutBench", rightPos + new Vector3(0.4f, 0.26f, -0.7f), new Vector3(0.55f, 0.44f, 1.35f), new Color(0.20f, 0.20f, 0.24f), true, 0.5f);
+                RoomLabel("HOME WORKOUT", rightPos + new Vector3(0.3f, 1.25f, -0.7f), new Color(0.45f, 0.85f, 1f));
+                IndoorStations.Add(new IndoorStation { Id = "home_workout", Label = "Workout Bench", Prompt = "HOME WORKOUT (+3 STRENGTH, +2 FITNESS)", LocalPos = rightPos + new Vector3(0f, 0f, -0.7f), OnInteract = () => DoIndoorActivity("home_workout") });
             }
-            RoomBox("OpsBoard", rightPos + new Vector3(0f, 0.75f, 1.4f), new Vector3(1.5f, 1.5f, 0.9f), new Color(0.25f, 0.22f, 0.16f));
-            RoomLabel("INDOOR MISSIONS & ACTIVITIES", rightPos + new Vector3(0f, 1.8f, 1.4f), new Color(1f, 0.78f, 0.22f));
-            IndoorStations.Add(new IndoorStation { Id = "indoor_ops_board", Label = "Indoor Operations Board", Prompt = "INDOOR ACTIVITIES & MISSIONS MENU", LocalPos = rightPos + new Vector3(0f, 0f, 1.4f), OnInteract = OpenIndoorMenu });
+            Vector3 opsPos = new Vector3(hw - 1.35f, 0f, 2.1f);
+            RoomBox("OpsPodium", opsPos + new Vector3(0f, 0.56f, 0f), new Vector3(1.15f, 1.12f, 1.35f), trimCol, true, 0.45f);
+            RoomBox("OpsScreenGlow", new Vector3(hw - 0.22f, 1.85f, 2.1f), new Vector3(0.08f, 1.05f, 1.65f), new Color(0.12f, 0.42f, 0.68f), false, 0.75f, new Color(0.22f, 0.85f, 1.35f));
+            RoomLabel("INDOOR MISSIONS & ACTIVITIES", opsPos + new Vector3(-0.35f, 2.55f, 0f), new Color(1f, 0.78f, 0.22f));
+            IndoorStations.Add(new IndoorStation { Id = "indoor_ops_board", Label = "Indoor Operations Board", Prompt = "INDOOR ACTIVITIES & MISSIONS MENU", LocalPos = rightPos + new Vector3(0f, 0f, 1.9f), OnInteract = OpenIndoorMenu });
 
-            if (!GameBootstrap.Mobile)
+            // 7. Multi-Zone Realtime Interior Lighting (Key + Focal Accent + Wing Fill)
+            if (club)
             {
-                string lowName = (name ?? "").ToLowerInvariant();
-                string intGlb = home
-                    ? (lowName.Contains("penthouse") || lowName.Contains("ikoyi") || lowName.Contains("banana")
-                        ? "Models/Interiors/panoramic_penthouse"
-                        : lowName.Contains("duplex") || lowName.Contains("lekki") || lowName.Contains("victoria")
-                            ? "Models/Interiors/city_loft"
-                            : "Models/Interiors/living_room")
-                    : (kind == "cafe" || kind == "bank" || kind == "police" || kind == "cbn" || kind == "efcc" || kind == "nepa")
-                        ? "Models/Interiors/mini_office"
-                        : (kind == "hotel" || kind == "mall")
-                            ? "Models/Interiors/panoramic_penthouse"
-                            : "Models/Interiors/spacious_hall";
-                Entities.CharacterRig.InstantiateGlb(intGlb, "InteriorSetGlb", RoomCenter + new Vector3(0f, 0.02f, -hd + 2.4f), new Vector3(hw * 1.15f, 3.2f, 3.6f), interiorRoot.transform, 0f, false);
-                Entities.CharacterRig.InstantiateGlb("Models/Props/doors_window", "ExitDoorGlb", RoomCenter + new Vector3(0f, 0f, hd - 0.22f), new Vector3(1.8f, 2.3f, 0.28f), interiorRoot.transform, 0f, false);
-                Entities.CharacterRig.InstantiateGlb("Models/Props/air_conditioner", "IndoorAcGlb", RoomCenter + new Vector3(-hw + 0.35f, 3.1f, -1.8f), new Vector3(0.45f, 0.55f, 0.95f), interiorRoot.transform, 90f, false);
-                Entities.CharacterRig.InstantiateGlb("Models/Props/wood_furniture", "IndoorFurnitureGlb", RoomCenter + new Vector3(hw - 2.3f, 0.02f, -2.6f), new Vector3(2.2f, 1.15f, 1.6f), interiorRoot.transform, -90f, false);
-                Entities.CharacterRig.InstantiateGlb("Models/Props/newspaper_stack", "IndoorNewspapersGlb", RoomCenter + new Vector3(1.4f, home ? 0.96f : 1.12f, -2.2f), new Vector3(0.42f, 0.32f, 0.35f), interiorRoot.transform, 18f, false);
-                if (kind == "museum" || kind == "hotel" || kind == "cbn")
-                    Entities.CharacterRig.InstantiateGlb("Models/Characters/caveman_statue", "MuseumSculptureGlb", RoomCenter + new Vector3(2.8f, 0.02f, -1.6f), new Vector3(1.1f, 2.2f, 1.1f), interiorRoot.transform, -25f, false);
-                if (home || kind == "gym" || kind == "mall")
-                    Entities.CharacterRig.InstantiateGlb("Models/Props/football_shirt", "FramedJerseyGlb", RoomCenter + new Vector3(hw - 0.35f, 1.85f, -0.6f), new Vector3(0.45f, 0.90f, 0.80f), interiorRoot.transform, -90f, false);
-                if (club)
-                    Entities.CharacterRig.InstantiateGlb("Models/Characters/rastaman_singer", "LiveAfrobeatSingerGlb", RoomCenter + leftPos + new Vector3(0f, 0.16f, -2.1f), new Vector3(1.4f, 1.84f, 0.7f), interiorRoot.transform, 0f, false);
+                AddRoomLight("ClubKeyLight", new Vector3(0f, ch - 0.6f, 0.4f), new Color(0.88f, 0.32f, 0.95f), 1.45f, 24f);
+                AddRoomLight("ClubStageAccent", new Vector3(0f, 3.2f, northZ + 1.2f), new Color(0.22f, 0.88f, 1.0f), 1.65f, 15f);
+                AddRoomLight("ClubDanceAccent", leftPos + new Vector3(0.4f, 3.0f, -1.2f), new Color(1.0f, 0.28f, 0.68f), 1.50f, 14f);
+            }
+            else if (kind == "bank" || kind == "cafe" || kind == "hospital" || kind == "airport" || kind == "mall")
+            {
+                AddRoomLight("RoomKeyLight", new Vector3(0f, ch - 0.55f, 0.4f), new Color(0.96f, 0.98f, 1.0f), 1.95f, 26f);
+                AddRoomLight("NorthFocalLight", new Vector3(0f, 3.3f, northZ + 1.4f), new Color(1.0f, 0.95f, 0.86f), 1.35f, 15f);
+                AddRoomLight("WingFillLight", leftPos + new Vector3(0.6f, 3.1f, 0f), new Color(0.86f, 0.94f, 1.0f), 1.15f, 14f);
+            }
+            else
+            {
+                AddRoomLight("WarmKeyLight", new Vector3(0f, ch - 0.55f, 0.4f), new Color(1.0f, 0.92f, 0.78f), 1.90f, 25f);
+                AddRoomLight("NorthFocalLight", new Vector3(-0.5f, 3.2f, northZ + 1.3f), new Color(1.0f, 0.86f, 0.65f), 1.35f, 14f);
+                AddRoomLight("WingWarmFill", leftPos + new Vector3(0.6f, 3.0f, 0f), new Color(1.0f, 0.90f, 0.76f), 1.10f, 13f);
             }
 
-            var lightGo = new GameObject("RoomLight"); lightGo.transform.SetParent(interiorRoot.transform, false);
-            lightGo.transform.position = RoomCenter + new Vector3(0f, 3.6f, 0f);
-            var l = lightGo.AddComponent<Light>(); l.type = LightType.Point; l.range = 24f; l.intensity = 1.7f; l.color = new Color(1f, 0.94f, 0.82f);
+            // 8. Architectural Wall & Entry Props
+            Entities.CharacterRig.InstantiateGlb("Props/air_conditioner", "IndoorSplitAC", RoomCenter + new Vector3(2.8f, ch - 0.95f, -hd + 0.32f), new Vector3(1.1f, 0.48f, 0.38f), interiorRoot.transform, 0f, false);
+            Entities.CharacterRig.InstantiateGlb("Props/doors_window", "IndoorEntryDoor", RoomCenter + new Vector3(0f, 0.02f, hd - 0.24f), new Vector3(1.85f, 2.35f, 0.30f), interiorRoot.transform, 0f, false);
+            Entities.CharacterRig.InstantiateGlb("Props/newspaper_stack", "OpsBriefingFiles", RoomCenter + opsPos + new Vector3(0f, 1.13f, 0f), new Vector3(0.42f, 0.22f, 0.42f), interiorRoot.transform, 15f, false);
+            if (home || kind == "gym")
+                Entities.CharacterRig.InstantiateGlb("Props/football_shirt", "FramedSuperEaglesJersey", RoomCenter + new Vector3(-hw + 0.32f, 2.15f, -hd + 2.2f), new Vector3(0.9f, 1.1f, 0.3f), interiorRoot.transform, 90f, false);
 
+            Physics.SyncTransforms();
             ActiveMenu = null;
-            Player.Teleport(RoomCenter + new Vector3(0f, 0.5f, hd - 2f), 180f);
-            if (Camera != null) { Camera.SetIndoor(true); Camera.Yaw = 180f; }
+            Player.MinFloorY = RoomCenter.y;
+            Player.Teleport(RoomCenter + new Vector3(0f, 0.05f, hd - 2f), 180f);
+            if (Camera != null) { Camera.Yaw = 180f; Camera.SetIndoor(true); }
             State.Toast($"Inside {name}");
             return true;
         }
@@ -339,10 +570,10 @@ namespace Rise
                 ClearShootoutEnemies();
             }
             IndoorStations.Clear();
-            Destroy(interiorRoot);
-            interiorRoot = null;
+            DestroyInteriorRoot();
+            Player.MinFloorY = null;
             Player.Teleport(interiorOutdoorPos, interiorOutdoorYaw);
-            if (Camera != null) { Camera.SetIndoor(false); Camera.Yaw = interiorOutdoorYaw; }
+            if (Camera != null) { Camera.Yaw = interiorOutdoorYaw; Camera.SetIndoor(false); }
             State.Toast("Back on the street");
         }
 
@@ -450,7 +681,7 @@ namespace Rise
             {
                 Vector3 hPos = RoomCenter + new Vector3((i % 2 == 0 ? -3.2f : 3.2f), 0.1f, -1.0f - i * 0.8f);
                 string label = found.HostileKind == "boko_haram" ? "Boko Haram Infiltrator" : "Syndicate Enforcer";
-                SpawnIndoorHostile(hPos, found.HostileKind, label, 0f, i == 0, interiorRoot.transform);
+                SpawnIndoorHostile(hPos, label, i == 0 ? "rifle" : "pistol", i == 0 ? 120f : 90f, i == 0, interiorRoot.transform);
             }
 
             State.Toast($"INDOOR MISSION: {found.Title} · {found.Objective}");
@@ -515,11 +746,21 @@ namespace Rise
         bool UpdateInteriorOnFoot()
         {
             if (!InInterior) return false;
+            if (interiorCeilingFan != null)
+                interiorCeilingFan.Rotate(0f, (interiorKind == "venue" || interiorKind == "owambe" ? 210f : 135f) * Time.deltaTime, 0f, Space.Self);
             if (GameInput.CycleWeaponPressed) { CycleWeapon(); return true; }
             if (GameInput.AttackPressed) { PerformStreetAttack(); return true; }
 
-            var pos = Player.transform.position;
             float hd = interiorKind == "home" ? 6f : 8f;
+            Player.MinFloorY = RoomCenter.y;
+            var pos = Player.transform.position;
+            if (pos.y < RoomCenter.y - 0.1f || Vector2.Distance(new Vector2(pos.x, pos.z), new Vector2(RoomCenter.x, RoomCenter.z)) > 15f)
+            {
+                Physics.SyncTransforms();
+                Player.Teleport(RoomCenter + new Vector3(0f, 0.05f, hd - 2f), 180f);
+                Camera?.Snap();
+                pos = Player.transform.position;
+            }
             float dDoor = Vector2.Distance(new Vector2(pos.x, pos.z), new Vector2(RoomCenter.x, RoomCenter.z + hd - 0.4f));
             float dDesk = Vector2.Distance(new Vector2(pos.x, pos.z), new Vector2(RoomCenter.x, RoomCenter.z - 2.4f));
             Prompt = null;
@@ -996,11 +1237,31 @@ namespace Rise
             OpenMenu(m);
         }
 
+        void OpenBankPlaceMenu(LandmarkData p)
+        {
+            var st = State.S;
+            var m = new Menu
+            {
+                Title = p?.name ?? "RiseBank Branch",
+                Subtitle = $"₦{st.cash:N0} cash · ₦{st.bank:N0} in the bank",
+                Line = "Instant teller deposits, ATM withdrawals, or step inside the 3D marble banking hall & vault."
+            };
+            m.Options.Add(new MenuOption { Label = "Deposit ₦10,000", Enabled = st.cash >= 10000, Action = () => { State.Deposit(10000); OpenBankPlaceMenu(p); } });
+            m.Options.Add(new MenuOption { Label = "Deposit all cash", Enabled = st.cash > 0, Action = () => { State.Deposit(st.cash); OpenBankPlaceMenu(p); } });
+            m.Options.Add(new MenuOption { Label = "Withdraw ₦10,000", Enabled = st.bank >= 10000, Action = () => { State.Withdraw(10000); OpenBankPlaceMenu(p); } });
+            m.Options.Add(new MenuOption { Label = "Withdraw ₦50,000", Enabled = st.bank >= 50000, Action = () => { State.Withdraw(50000); OpenBankPlaceMenu(p); } });
+            if (!InInterior)
+                m.Options.Add(new MenuOption { Label = $"Step inside {p?.shortName ?? "Bank"} Banking Hall", Action = () => EnterInterior(p?.name ?? "RiseBank Branch", "bank", () => OpenBankPlaceMenu(p)) });
+            m.Options.Add(new MenuOption { Label = "Leave", Action = null });
+            OpenMenu(m);
+        }
+
         void OpenPoliceMenu(LandmarkData p)
         {
             int fine = State.S.heat * Data.meta.fineRate;
             var m = new Menu { Title = p.name, Subtitle = "Desk Sergeant", Line = State.S.heat > 0 ? $"Settle your fine of ₦{fine:N0} to clear your record." : "No warrant on your head today. Drive carefully." };
             if (State.S.heat > 0) m.Options.Add(new MenuOption { Label = $"Settle fine · ₦{fine:N0}", Action = () => { if (!State.Pay(fine)) { State.Toast("Not enough money to settle the fine"); return; } State.S.heat = 0; State.Toast($"Record cleared · ₦{fine:N0} paid"); } });
+            if (!InInterior) m.Options.Add(new MenuOption { Label = $"Step inside {p.name}", Action = () => EnterInterior(p.name, "police", () => OpenPoliceMenu(p)) });
             m.Options.Add(new MenuOption { Label = "Leave", Action = null });
             OpenMenu(m);
         }
@@ -1010,6 +1271,7 @@ namespace Rise
             bool outage = Events != null && Events.Outage > 0f;
             var m = new Menu { Title = p.name, Subtitle = "PHCN Undertaking", Line = outage ? "Transformer dey on generator backup. Drop ₦5,000 for diesel make light return now." : "PHCN: No outage for now. Pay your bill." };
             if (outage) m.Options.Add(new MenuOption { Label = "Pay for diesel · ₦5,000 (restore light)", Action = () => { if (!State.Pay(5000)) { State.Toast("Not enough money"); return; } Events.RestorePower(); State.Toast("Up NEPA! Light don come back."); } });
+            if (!InInterior) m.Options.Add(new MenuOption { Label = $"Step inside {p.name}", Action = () => EnterInterior(p.name, "office", () => OpenNepaMenu(p)) });
             m.Options.Add(new MenuOption { Label = "Leave", Action = null });
             OpenMenu(m);
         }
@@ -1148,7 +1410,107 @@ namespace Rise
                     State.Toast("Hospital outreach sponsored · Public Rep +5");
                 }
             });
+            if (!InInterior) m.Options.Add(new MenuOption { Label = $"Step inside {p?.name ?? "Hospital"} Ward", Action = () => EnterInterior(p?.name ?? "General Hospital", "hospital", () => OpenHospitalMenu(p)) });
             m.Options.Add(new MenuOption { Label = "Leave", Action = null });
+            OpenMenu(m);
+        }
+
+        public struct StateAirportSpec
+        {
+            public string StateId, StateName, AirportName, Airline, HubPlaceId;
+            public int Fare;
+        }
+
+        // All 29 Nigerian States + FCT that operate FAAN / State Domestic & International Airports.
+        public static readonly StateAirportSpec[] StateAirports =
+        {
+            // South-West
+            new StateAirportSpec { StateId = "lagos", StateName = "Lagos", AirportName = "Murtala Muhammed Int'l (LOS) & Lekki–Epe Int'l", Airline = "Air Peace / Ibom Air", HubPlaceId = "ikeja-airport", Fare = 15000 },
+            new StateAirportSpec { StateId = "ogun", StateName = "Ogun", AirportName = "Gateway Int'l Agro-Cargo Airport (Iperu-Ilisan)", Airline = "ValueJet", HubPlaceId = "oke-mosan", Fare = 16000 },
+            new StateAirportSpec { StateId = "oyo", StateName = "Oyo", AirportName = "Samuel Ladoke Akintola Airport (Ibadan · IBA)", Airline = "Overland / Air Peace", HubPlaceId = "cocoa-house", Fare = 18000 },
+            new StateAirportSpec { StateId = "ondo", StateName = "Ondo", AirportName = "Akure Domestic Airport (AKR)", Airline = "Overland / Green Africa", HubPlaceId = "cocoa-house", Fare = 21000 },
+            new StateAirportSpec { StateId = "ekiti", StateName = "Ekiti", AirportName = "Ekiti State Agro-Allied Cargo Airport (Ado-Ekiti)", Airline = "Overland Airways", HubPlaceId = "cocoa-house", Fare = 22000 },
+            // South-South
+            new StateAirportSpec { StateId = "rivers", StateName = "Rivers", AirportName = "Port Harcourt Int'l Airport (PHC · Omagwa)", Airline = "Air Peace / Ibom Air", HubPlaceId = "ph-airport", Fare = 26000 },
+            new StateAirportSpec { StateId = "akwa_ibom", StateName = "Akwa Ibom", AirportName = "Victor Attah Int'l Airport (QUO · Uyo)", Airline = "Ibom Air Hub", HubPlaceId = "ph-airport", Fare = 27000 },
+            new StateAirportSpec { StateId = "delta", StateName = "Delta", AirportName = "Asaba Int'l Airport (ABB) & Osubi Warri (QRW)", Airline = "Air Peace / United Nigeria", HubPlaceId = "warri-refinery", Fare = 25000 },
+            new StateAirportSpec { StateId = "edo", StateName = "Edo", AirportName = "Benin Airport (BNI)", Airline = "Air Peace / Green Africa", HubPlaceId = "benin-igun-bronze", Fare = 23000 },
+            new StateAirportSpec { StateId = "cross_river", StateName = "Cross River", AirportName = "Margaret Ekpo Int'l Airport (CBQ · Calabar)", Airline = "Ibom Air / Air Peace", HubPlaceId = "ph-airport", Fare = 28000 },
+            new StateAirportSpec { StateId = "bayelsa", StateName = "Bayelsa", AirportName = "Bayelsa Int'l Airport (Yenagoa · Amassoma)", Airline = "United Nigeria", HubPlaceId = "ph-airport", Fare = 27000 },
+            // South-East
+            new StateAirportSpec { StateId = "enugu", StateName = "Enugu", AirportName = "Akanu Ibiam Int'l Airport (ENU)", Airline = "Air Peace / Ibom Air", HubPlaceId = "enugu-anambra-airport", Fare = 25000 },
+            new StateAirportSpec { StateId = "anambra", StateName = "Anambra", AirportName = "Chinua Achebe Int'l Cargo Airport (Umueri)", Airline = "Air Peace / United Nigeria", HubPlaceId = "enugu-anambra-airport", Fare = 25000 },
+            new StateAirportSpec { StateId = "imo", StateName = "Imo", AirportName = "Sam Mbakwe Int'l Cargo Airport (QOW · Owerri)", Airline = "Air Peace / United Nigeria", HubPlaceId = "enugu-anambra-airport", Fare = 26000 },
+            new StateAirportSpec { StateId = "ebonyi", StateName = "Ebonyi", AirportName = "Chuba Okadigbo Int'l Airport (Onueke · Abakaliki)", Airline = "United Nigeria", HubPlaceId = "enugu-anambra-airport", Fare = 27000 },
+            // North-Central
+            new StateAirportSpec { StateId = "fct", StateName = "FCT Abuja", AirportName = "Nnamdi Azikiwe Int'l Airport (ABV)", Airline = "Air Peace / Ibom Air", HubPlaceId = "abuja-airport", Fare = 28000 },
+            new StateAirportSpec { StateId = "kwara", StateName = "Kwara", AirportName = "Gen. Tunde Idiagbon Int'l Airport (ILR · Ilorin)", Airline = "Overland / Air Peace", HubPlaceId = "abuja-airport", Fare = 22000 },
+            new StateAirportSpec { StateId = "plateau", StateName = "Plateau", AirportName = "Yakubu Gowon Airport (JOS · Heipang)", Airline = "ValueJet / Max Air", HubPlaceId = "abuja-airport", Fare = 29000 },
+            new StateAirportSpec { StateId = "niger", StateName = "Niger", AirportName = "Bola Ahmed Tinubu Int'l Airport (MXJ · Minna)", Airline = "Overland Airways", HubPlaceId = "abuja-airport", Fare = 26000 },
+            new StateAirportSpec { StateId = "benue", StateName = "Benue", AirportName = "Makurdi Airport (MDI)", Airline = "Air Peace", HubPlaceId = "abuja-airport", Fare = 27000 },
+            new StateAirportSpec { StateId = "nasarawa", StateName = "Nasarawa", AirportName = "Lafia Cargo & Passenger Airport", Airline = "Overland Airways", HubPlaceId = "abuja-airport", Fare = 27000 },
+            // North-West
+            new StateAirportSpec { StateId = "kano", StateName = "Kano", AirportName = "Mallam Aminu Kano Int'l Airport (KAN)", Airline = "Max Air / Air Peace", HubPlaceId = "kano-airport", Fare = 32000 },
+            new StateAirportSpec { StateId = "kaduna", StateName = "Kaduna", AirportName = "Kaduna Int'l Airport (KAD)", Airline = "Azman / Air Peace", HubPlaceId = "kaduna-kakuri-works", Fare = 30000 },
+            new StateAirportSpec { StateId = "sokoto", StateName = "Sokoto", AirportName = "Sadiq Abubakar III Int'l Airport (SKO)", Airline = "Max Air / Air Peace", HubPlaceId = "kano-airport", Fare = 35000 },
+            new StateAirportSpec { StateId = "katsina", StateName = "Katsina", AirportName = "Umaru Musa Yar'Adua Airport (DKA)", Airline = "Max Air", HubPlaceId = "kano-airport", Fare = 33000 },
+            new StateAirportSpec { StateId = "kebbi", StateName = "Kebbi", AirportName = "Sir Ahmadu Bello Int'l Airport (Birnin Kebbi)", Airline = "Azman Air", HubPlaceId = "kano-airport", Fare = 35000 },
+            new StateAirportSpec { StateId = "jigawa", StateName = "Jigawa", AirportName = "Dutse Int'l Airport (Dutse)", Airline = "Overland Airways", HubPlaceId = "kano-airport", Fare = 33000 },
+            // North-East
+            new StateAirportSpec { StateId = "borno", StateName = "Borno", AirportName = "Muhammadu Buhari Int'l Airport (MIU · Maiduguri)", Airline = "Max Air / Azman", HubPlaceId = "jtf-fob-north", Fare = 36000 },
+            new StateAirportSpec { StateId = "adamawa", StateName = "Adamawa", AirportName = "Lamido Aliyu Mustapha Int'l Airport (YOL · Yola)", Airline = "Air Peace / Max Air", HubPlaceId = "jtf-fob-north", Fare = 34000 },
+            new StateAirportSpec { StateId = "bauchi", StateName = "Bauchi", AirportName = "Sir Abubakar Tafawa Balewa Int'l Airport (BCU)", Airline = "Max Air / ValueJet", HubPlaceId = "jtf-fob-north", Fare = 31000 },
+            new StateAirportSpec { StateId = "gombe", StateName = "Gombe", AirportName = "Brig. Zakari Maimalari Int'l Airport (GMO · Lawanti)", Airline = "Air Peace / Azman", HubPlaceId = "jtf-fob-north", Fare = 32000 },
+            new StateAirportSpec { StateId = "taraba", StateName = "Taraba", AirportName = "Danbaba Danfulani Suntai Airport (Jalingo)", Airline = "Overland Airways", HubPlaceId = "jtf-fob-north", Fare = 34000 },
+            new StateAirportSpec { StateId = "yobe", StateName = "Yobe", AirportName = "Muhammadu Buhari Cargo Airport (Damaturu)", Airline = "Max Air", HubPlaceId = "jtf-fob-north", Fare = 35000 },
+        };
+
+        public static bool TryGetStateAirport(string stateId, out StateAirportSpec spec)
+        {
+            foreach (var ap in StateAirports)
+                if (ap.StateId == stateId) { spec = ap; return true; }
+            spec = default;
+            return false;
+        }
+
+        public bool BookLocalStateFlight(StateAirportSpec ap)
+        {
+            if (!State.Pay(ap.Fare))
+            {
+                State.Toast($"Need ₦{ap.Fare:N0} for {ap.Airline} flight to {ap.AirportName}");
+                return false;
+            }
+            string placeId = Data.TryPlace(ap.HubPlaceId, out _) ? ap.HubPlaceId : StateHubLandmarkId(ap.StateId, "");
+            if (Data.TryPlace(placeId, out var destPlace))
+            {
+                if (Vehicle != null) Exit();
+                Player.Teleport(destPlace.World() + new Vector3(0f, 0.6f, -10f), Player.transform.eulerAngles.y);
+            }
+            Hours(0.85f);
+            State.AddXp(18);
+            State.AddRep("business", 2);
+            State.Toast($"[{ap.Airline}] Touched down at {ap.AirportName} ({ap.StateName})!");
+            return true;
+        }
+
+        public void OpenStateFlightsMenu(LandmarkData originAirport = null)
+        {
+            var m = new Menu
+            {
+                Title = "FAAN Domestic State Flights Board",
+                Subtitle = $"{StateAirports.Length} Nigerian States with Operational Domestic & Int'l Airports",
+                Line = "Select any state airport below to board a local commercial flight (Air Peace · Ibom Air · ValueJet · Overland · Max Air)."
+            };
+            foreach (var ap in StateAirports)
+            {
+                var captured = ap;
+                m.Options.Add(new MenuOption
+                {
+                    Label = $"✈ {ap.StateName}: {ap.AirportName} ({ap.Airline}) · ₦{ap.Fare:N0}",
+                    Action = () => BookLocalStateFlight(captured)
+                });
+            }
+            m.Options.Add(new MenuOption { Label = "Back to Terminal", Action = () => OpenAirportMenu(originAirport) });
             OpenMenu(m);
         }
 
@@ -1157,9 +1519,14 @@ namespace Rise
             var m = new Menu
             {
                 Title = p?.name ?? "Nigeria Aviation Terminal",
-                Subtitle = "Domestic Commercial Airlines (Air Peace · Ibom Air) & Executive Jet Charter",
-                Line = "Book a commercial domestic flight across Nigeria’s 6 Geopolitical Zones or charter a Private Executive Jet."
+                Subtitle = "Domestic Commercial Airlines (Air Peace · Ibom Air · ValueJet) & Executive Jet Charter",
+                Line = "Book a direct flight across regional airport hubs, open the full 33-State Domestic Airport Departure Board, or charter a Private Executive Jet."
             };
+            m.Options.Add(new MenuOption
+            {
+                Label = $"✈ All {StateAirports.Length} States Local Domestic Flights Board (Air Peace · Ibom Air · ValueJet)",
+                Action = () => OpenStateFlightsMenu(p)
+            });
             (string id, string label, int commercialFare)[] airports =
             {
                 ("ikeja-airport", "Murtala Muhammed Int'l Airport (Lagos MMA)", 15000),
@@ -1215,32 +1582,37 @@ namespace Rise
                 Label = "Nigeria 36 States & FCT Interstate Directory",
                 Action = OpenStatesDirectory
             });
+            if (!InInterior) m.Options.Add(new MenuOption { Label = $"Step inside {p?.shortName ?? "Airport"} Departure Lounge", Action = () => EnterInterior(p?.name ?? "Nigeria Aviation Terminal", "airport", () => OpenAirportMenu(p)) });
             m.Options.Add(new MenuOption { Label = "Leave", Action = null });
             OpenMenu(m);
         }
 
         public void OpenMuseumMenu(LandmarkData p)
         {
+            bool isTheatre = p != null && p.kind == "theatre";
             var m = new Menu
             {
                 Title = p?.name ?? "Heritage Museum",
-                Subtitle = "Nigerian History, Afrobeat & Coastal Archives",
-                Line = "Explore archival exhibits, oral histories, and cultural monuments (+Charisma, +Social & Public Rep)."
+                Subtitle = isTheatre ? "National Performing Arts & Cultural Gala Hall" : "Nigerian History, Afrobeat & Coastal Archives",
+                Line = isTheatre
+                    ? "Attend a live stage performance, cultural festival, or step inside the National Arts Theatre auditorium (+Charisma, +Social & Public Rep)."
+                    : "Explore archival exhibits, oral histories, and cultural monuments (+Charisma, +Social & Public Rep)."
             };
             m.Options.Add(new MenuOption
             {
-                Label = "Guided Heritage & History Tour · ₦3,000 (+2 Charisma, +3 Public Rep, +15 XP)",
+                Label = isTheatre ? "Attend Live Stage Drama & Cultural Gala · ₦3,000 (+2 Charisma, +3 Public Rep, +15 XP)" : "Guided Heritage & History Tour · ₦3,000 (+2 Charisma, +3 Public Rep, +15 XP)",
                 Action = () =>
                 {
-                    if (!State.Pay(3000)) { State.Toast("Need ₦3,000 for guided tour"); return; }
+                    if (!State.Pay(3000)) { State.Toast("Need ₦3,000 for ticket"); return; }
                     State.GainSkill("charisma", 2);
                     State.AddRep("public", 3);
                     State.AddRep("social", 2);
                     State.AddXp(15);
                     Hours(1.5f);
-                    State.Toast($"Completed heritage tour at {p?.name ?? "the museum"} · Charisma +2");
+                    State.Toast($"Enjoyed {p?.name ?? "heritage showcase"} · Charisma +2");
                 }
             });
+            if (!InInterior) m.Options.Add(new MenuOption { Label = $"Step inside {p?.name ?? "Hall"}", Action = () => EnterInterior(p?.name ?? "Heritage Museum", isTheatre ? "theatre" : "museum", () => OpenMuseumMenu(p)) });
             m.Options.Add(new MenuOption { Label = "Leave", Action = null });
             OpenMenu(m);
         }
@@ -1261,6 +1633,14 @@ namespace Rise
                     ? "Repair or respray your vehicle at Ladipo prices, or buy bulk tokunbo spare parts."
                     : $"Source wholesale market crates at {st.ToUpperInvariant()} regional prices (₦{lotCost:N0}), flip to interstate retailers, or step inside."
             };
+            if (isAuto)
+            {
+                m.Options.Add(new MenuOption
+                {
+                    Label = "NFS Underground Tuning & Mod Garage (Performance · NOS · Aero · Neon · Paint)",
+                    Action = () => OpenNfsGarageMenu(Vehicle)
+                });
+            }
             if (isAuto && Vehicle != null)
             {
                 m.Options.Add(new MenuOption
@@ -1428,6 +1808,7 @@ namespace Rise
                     }
                 });
             }
+            if (!InInterior) m.Options.Add(new MenuOption { Label = $"Step inside {p?.shortName ?? "Rail"} Concourse", Action = () => EnterInterior(p?.name ?? "NRC Rail Station", "office", () => OpenRailMenu(p)) });
             m.Options.Add(new MenuOption { Label = "Leave Station", Action = null });
             OpenMenu(m);
         }
@@ -1442,7 +1823,7 @@ namespace Rise
             };
             m.Options.Add(new MenuOption
             {
-                Label = "Present Vehicle Papers & Waybill for FRSC Inspection (Clear 1 Heat, +2 Public Rep)",
+                Label = "Present Vehicle Papers for FRSC Inspection (Clear 1 Heat, +2 Public Rep)",
                 Action = () =>
                 {
                     if (State.S.heat > 0) State.S.heat = Mathf.Max(0, State.S.heat - 1);
@@ -1453,7 +1834,7 @@ namespace Rise
             });
             m.Options.Add(new MenuOption
             {
-                Label = "Stamp Interstate Haulage & Customs Manifesto · ₦5,000 (+3 Business Rep, +15 XP)",
+                Label = "Stamp Interstate Customs Manifesto · ₦5,000 (+3 Business Rep, +15 XP)",
                 Action = () =>
                 {
                     if (!State.Pay(5000)) { State.Toast("Need ₦5,000 for Customs manifesto stamp"); return; }
@@ -1465,7 +1846,7 @@ namespace Rise
             });
             m.Options.Add(new MenuOption
             {
-                Label = "Join Joint Highway Escort & Anti-Smuggling Patrol · +₦28,000 (+4 Public Rep, +20 XP)",
+                Label = "Join Highway Anti-Smuggling Patrol · +₦28,000 (+4 Public Rep, +20 XP)",
                 Action = () =>
                 {
                     if (State.S.stamina < 20f) { State.Toast("Too tired for highway patrol"); return; }

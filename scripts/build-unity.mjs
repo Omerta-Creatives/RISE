@@ -9,10 +9,10 @@
 //   test | playtest     Headless Play-Mode PlayTest suite (Rise.EditorTools.PlayTest.Run)
 //   validate            Validate all 10 platform build targets (Rise.EditorTools.SceneSetup.ValidatePlatformTargets)
 //   webgl               Build WebGL player (Builds/WebGL) and package WebGL.zip
-//   mac | macos         Build macOS Universal player (Builds/Rise-Lagos.app) and package Rise-Lagos-macOS.zip
-//   windows | win64     Build Windows 64-bit player (Builds/Windows/Rise-Lagos.exe)
+//   mac | macos         Build macOS Universal player (Builds/Rise.app) and package Rise-macOS.zip
+//   windows | win64     Build Windows 64-bit player (Builds/Windows/Rise.exe)
 //   ios                 Build iOS Xcode project (Builds/iOS)
-//   android             Build Android APK (Builds/Android/Rise-Lagos.apk)
+//   android             Build Android APK (Builds/Android/Rise.apk)
 //   all                 Run export -> compile -> smoke -> test -> validate -> webgl -> mac -> windows -> ios -> android
 
 import { execFileSync, spawn } from 'node:child_process';
@@ -82,16 +82,16 @@ function findUnityContentsDir(unityBin) {
 }
 
 const PLATFORM_MATRIX = [
-  { name: 'macOS Universal', target: 'StandaloneOSX', module: 'MacStandaloneSupport', output: 'Builds/Rise-Lagos.app', method: 'Rise.EditorTools.SceneSetup.BuildMac' },
-  { name: 'Windows 64-bit', target: 'StandaloneWindows64', module: 'WindowsStandaloneSupport', output: 'Builds/Windows/Rise-Lagos.exe', method: 'Rise.EditorTools.SceneSetup.BuildWindows' },
+  { name: 'macOS Universal', target: 'StandaloneOSX', module: 'MacStandaloneSupport', output: 'Builds/Rise.app', method: 'Rise.EditorTools.SceneSetup.BuildMac' },
+  { name: 'Windows 64-bit', target: 'StandaloneWindows64', module: 'WindowsStandaloneSupport', output: 'Builds/Windows/Rise.exe', method: 'Rise.EditorTools.SceneSetup.BuildWindows' },
   { name: 'WebGL (Gzip)', target: 'WebGL', module: 'WebGLSupport', output: 'Builds/WebGL', method: 'Rise.EditorTools.SceneSetup.BuildWebGL' },
   { name: 'iOS (Xcode)', target: 'iOS', module: 'iOSSupport', output: 'Builds/iOS', method: 'Rise.EditorTools.SceneSetup.BuildiOS' },
-  { name: 'Android (ARM64)', target: 'Android', module: 'AndroidPlayer', output: 'Builds/Android/Rise-Lagos.apk', method: 'Rise.EditorTools.SceneSetup.BuildAndroid' },
+  { name: 'Android (ARM64)', target: 'Android', module: 'AndroidPlayer', output: 'Builds/Android/Rise.apk', method: 'Rise.EditorTools.SceneSetup.BuildAndroid' },
   { name: 'PlayStation 5', target: 'PS5', module: 'PS5Player', output: 'Builds/PS5', method: 'Rise.EditorTools.SceneSetup.BuildPS5' },
   { name: 'PlayStation 4', target: 'PS4', module: 'PS4Player', output: 'Builds/PS4', method: 'Rise.EditorTools.SceneSetup.BuildPS4' },
   { name: 'Xbox Series X|S', target: 'GameCoreXboxSeries', module: 'GameCoreScarlettSupport', output: 'Builds/XboxSeries', method: 'Rise.EditorTools.SceneSetup.BuildXboxSeries' },
   { name: 'Xbox One', target: 'GameCoreXboxOne', module: 'GameCoreXboxOneSupport', output: 'Builds/XboxOne', method: 'Rise.EditorTools.SceneSetup.BuildXboxOne' },
-  { name: 'Nintendo Switch', target: 'Switch', module: 'Switch', output: 'Builds/Switch/Rise-Lagos.nsp', method: 'Rise.EditorTools.SceneSetup.BuildSwitch' },
+  { name: 'Nintendo Switch', target: 'Switch', module: 'Switch', output: 'Builds/Switch/Rise.nsp', method: 'Rise.EditorTools.SceneSetup.BuildSwitch' },
 ];
 
 function validatePlatformMatrix(unityBin) {
@@ -130,6 +130,7 @@ function findFilesRecursive(dir, ext) {
   const results = [];
   if (!existsSync(dir)) return results;
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name.startsWith('._')) continue;
     const full = join(dir, entry.name);
     if (entry.isDirectory()) results.push(...findFilesRecursive(full, ext));
     else if (entry.name.endsWith(ext)) results.push(full);
@@ -267,10 +268,42 @@ function isUnityProjectLocked() {
   const lockfile = join(unityDir, 'Temp', 'UnityLockfile');
   if (!existsSync(lockfile)) return false;
   try {
-    const out = execFileSync('pgrep', ['-f', `-projectPath.*${unityDir}`], { encoding: 'utf8' }).trim();
+    const out = execFileSync('pgrep', ['-f', '--', `-projectPath.*${unityDir}`], { encoding: 'utf8' }).trim();
     return out.length > 0;
   } catch {
     return false;
+  }
+}
+
+function syncApfsStage(stageRoot) {
+  const stageUnity = join(stageRoot, 'unity');
+  mkdirSync(join(stageUnity, 'Library'), { recursive: true });
+  // Sync scripts/ package helper so PatchWebGLIndex("../scripts/package-webgl.mjs") also resolves cleanly
+  mkdirSync(join(stageRoot, 'scripts'), { recursive: true });
+  for (const dirName of ['Assets', 'Packages', 'ProjectSettings']) {
+    const dst = join(stageUnity, dirName);
+    if (existsSync(dst)) rmSync(dst, { recursive: true, force: true });
+    execFileSync('/usr/bin/ditto', ['--norsrc', join(unityDir, dirName), dst]);
+  }
+  const srcPkgCache = join(unityDir, 'Library', 'PackageCache');
+  const dstPkgCache = join(stageUnity, 'Library', 'PackageCache');
+  if (existsSync(srcPkgCache) && !existsSync(dstPkgCache)) {
+    execFileSync('/usr/bin/ditto', ['--norsrc', srcPkgCache, dstPkgCache]);
+  }
+  return stageUnity;
+}
+
+function copyBuildsBackFromStage(stageUnity) {
+  const stageBuilds = join(stageUnity, 'Builds');
+  if (!existsSync(stageBuilds)) return;
+  mkdirSync(buildsDir, { recursive: true });
+  for (const entry of readdirSync(stageBuilds)) {
+    if (entry.startsWith('.')) continue;
+    const src = join(stageBuilds, entry);
+    const dst = join(buildsDir, entry);
+    if (existsSync(dst)) rmSync(dst, { recursive: true, force: true });
+    console.log(`[build-unity] Syncing built artifact ${entry} -> unity/Builds/${entry}`);
+    execFileSync('/usr/bin/ditto', ['--norsrc', src, dst]);
   }
 }
 
@@ -285,23 +318,51 @@ function runUnityBatch({ label, executeMethod, quit = true, nographics = true, e
   mkdirSync(logsDir, { recursive: true });
   const logFile = join(logsDir, `build-${label}.log`);
 
+  // On macOS ExFAT external volumes (/Volumes/...) or when an interactive Editor holds unity/Temp/UnityLockfile,
+  // run headless batch builds in an APFS staging workspace (/tmp/rise-unity-apfs) so macOS 15 com.apple.provenance
+  // never creates ._*.dll AppleDouble files inside Library/Bee and never blocks the open Editor.
+  const useApfsStage =
+    process.platform === 'darwin' &&
+    !flags.has('--in-place') &&
+    (unityDir.startsWith('/Volumes/') || isUnityProjectLocked());
+
+  const stageRoot = '/tmp/rise-unity-apfs';
+  const activeProjectDir = useApfsStage && !dryRun ? syncApfsStage(stageRoot) : unityDir;
+
   const cliArgs = ['-batchmode'];
   if (quit) cliArgs.push('-quit');
   if (nographics) cliArgs.push('-nographics');
-  cliArgs.push('-projectPath', unityDir, '-executeMethod', executeMethod, '-logFile', logFile, ...extraArgs);
+  // Work around Unity 6000.6.5f1 shipping Burst hostmac/llvm-lipo with 0644 (non-executable) mode on macOS
+  if (process.platform === 'darwin') {
+    cliArgs.push('--burst-disable-compilation');
+  }
+  cliArgs.push('-projectPath', activeProjectDir, '-executeMethod', executeMethod, '-logFile', logFile, ...extraArgs);
 
-  console.log(`[build-unity] Running ${label}: "${unityBin}" ${cliArgs.join(' ')}`);
+  console.log(`[build-unity] Running ${label}${useApfsStage ? ' (APFS-staged)' : ''}: "${unityBin}" ${cliArgs.join(' ')}`);
   if (dryRun) return { logFile, output: '' };
 
-  if (isUnityProjectLocked()) {
+  if (!useApfsStage && isUnityProjectLocked()) {
     throw new Error(
       `Unity project at ${unityDir} is currently open in another Unity Editor instance. Close Unity or run 'npm run unity:compile' for a lock-free C# check.`
     );
   }
 
+  if (!useApfsStage && process.platform === 'darwin' && existsSync('/usr/sbin/dot_clean')) {
+    try {
+      execFileSync('/usr/sbin/dot_clean', ['-m', unityDir], { stdio: 'ignore' });
+    } catch {
+      // ignore non-fatal xattr warnings
+    }
+  }
+
+  const childEnv = { ...process.env };
+  if (process.platform !== 'win32') {
+    delete childEnv.USERPROFILE;
+  }
+
   const t0 = Date.now();
   return new Promise((resolvePromise, rejectPromise) => {
-    const child = spawn(unityBin, cliArgs, { cwd: rootDir, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(unityBin, cliArgs, { cwd: rootDir, env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout.on('data', d => process.stdout.write(d));
     child.stderr.on('data', d => process.stderr.write(d));
     child.on('error', err => rejectPromise(err));
@@ -323,6 +384,9 @@ function runUnityBatch({ label, executeMethod, quit = true, nographics = true, e
         );
         return;
       }
+      if (useApfsStage) {
+        copyBuildsBackFromStage(activeProjectDir);
+      }
       console.log(`[build-unity] ${label} completed in ${elapsed}s (log: ${logFile})`);
       resolvePromise({ logFile, output });
     });
@@ -334,7 +398,7 @@ function zipArtifact(sourcePath, zipDestPath, cwdDir) {
   if (existsSync(zipDestPath)) rmSync(zipDestPath, { force: true });
   const relName = sourcePath.slice(cwdDir.length + 1);
   console.log(`[build-unity] Packaging ${zipDestPath}...`);
-  execFileSync('zip', ['-r', '-q', '-y', zipDestPath, relName, '-x', '*.DS_Store'], {
+  execFileSync('zip', ['-r', '-q', '-y', zipDestPath, relName, '-x', '*.DS_Store', '-x', '*/._*', '-x', '._*'], {
     cwd: cwdDir,
     stdio: 'inherit',
   });
@@ -368,7 +432,7 @@ async function runTarget(t) {
         executeMethod: 'Rise.EditorTools.PlayTest.Run',
         quit: false,
         nographics: true,
-        expectPattern: /ALL \d+ CHECKS PASSED/,
+        expectPattern: /RISE play test: PASS \(\d+ checks|ALL \d+ CHECKS PASSED/,
       });
       break;
     }
@@ -423,8 +487,8 @@ async function runTarget(t) {
         expectPattern: /RISE: StandaloneOSX build Succeeded/,
       });
       zipArtifact(
-        join(buildsDir, 'Rise-Lagos.app'),
-        join(buildsDir, 'Rise-Lagos-macOS.zip'),
+        join(buildsDir, 'Rise.app'),
+        join(buildsDir, 'Rise-macOS.zip'),
         buildsDir
       );
       break;
@@ -443,10 +507,10 @@ async function runTarget(t) {
         quit: true,
         nographics: true,
       });
-      if (existsSync(join(buildsDir, 'Windows', 'Rise-Lagos.exe'))) {
+      if (existsSync(join(buildsDir, 'Windows', 'Rise.exe'))) {
         zipArtifact(
           join(buildsDir, 'Windows'),
-          join(buildsDir, 'Rise-Lagos-Windows.zip'),
+          join(buildsDir, 'Rise-Windows.zip'),
           buildsDir
         );
       }
@@ -478,6 +542,27 @@ async function runTarget(t) {
         quit: true,
         nographics: true,
       });
+      break;
+    }
+    case 'players': {
+      ensureWorldExport();
+      await runUnityBatch({
+        label: 'players',
+        executeMethod: 'Rise.EditorTools.SceneSetup.BuildAllLocalPlayers',
+        quit: true,
+        nographics: true,
+        expectPattern: /RISE: StandaloneOSX build Succeeded[\s\S]*RISE: WebGL build Succeeded/,
+      });
+      if (!dryRun && existsSync(join(buildsDir, 'WebGL', 'index.html'))) {
+        execFileSync(process.execPath, [join(rootDir, 'scripts', 'package-webgl.mjs')], {
+          cwd: rootDir,
+          stdio: 'inherit',
+        });
+      }
+      zipArtifact(join(buildsDir, 'Rise.app'), join(buildsDir, 'Rise-macOS.zip'), buildsDir);
+      if (existsSync('/tmp/rise-unity-apfs') && !flags.has('--keep-stage')) {
+        rmSync('/tmp/rise-unity-apfs', { recursive: true, force: true });
+      }
       break;
     }
     case 'all': {

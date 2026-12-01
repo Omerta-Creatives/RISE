@@ -12,6 +12,16 @@ namespace Rise.EditorTools
     public static class SceneSetup
     {
         public const string ScenePath = "Assets/Rise/Scenes/Lagos.unity";
+        public const string CloudProjectId = "53a65ca2-484c-4daa-bcbf-081e66718a89";
+        public const string CloudOrgId = "demolablaze";
+        public const string CloudGenesisOrgId = "11270721833480";
+        public const string CloudDashboardUrl = "https://cloud.unity.com/home/organizations/11270721833480/projects/53a65ca2-484c-4daa-bcbf-081e66718a89";
+
+        [MenuItem("RISE/Open Unity Cloud Dashboard")]
+        public static void OpenCloudDashboard()
+        {
+            Application.OpenURL(CloudDashboardUrl);
+        }
 
         [MenuItem("RISE/Create Lagos Scene")]
         public static void Build()
@@ -28,26 +38,26 @@ namespace Rise.EditorTools
 
         public static readonly (string Name, BuildTarget Target, string Output)[] PlatformTargets = new[]
         {
-            ("macOS", BuildTarget.StandaloneOSX, "Builds/Rise-Lagos.app"),
-            ("Windows", BuildTarget.StandaloneWindows64, "Builds/Windows/Rise-Lagos.exe"),
+            ("macOS", BuildTarget.StandaloneOSX, "Builds/Rise.app"),
+            ("Windows", BuildTarget.StandaloneWindows64, "Builds/Windows/Rise.exe"),
             ("WebGL", BuildTarget.WebGL, "Builds/WebGL"),
             ("iOS", BuildTarget.iOS, "Builds/iOS"),
-            ("Android", BuildTarget.Android, "Builds/Android/Rise-Lagos.apk"),
+            ("Android", BuildTarget.Android, "Builds/Android/Rise.apk"),
             ("PS5", BuildTarget.PS5, "Builds/PS5"),
             ("PS4", BuildTarget.PS4, "Builds/PS4"),
             ("XboxSeries", BuildTarget.GameCoreXboxSeries, "Builds/XboxSeries"),
             ("XboxOne", BuildTarget.GameCoreXboxOne, "Builds/XboxOne"),
-            ("Switch", BuildTarget.Switch, "Builds/Switch/Rise-Lagos.nsp"),
+            ("Switch", BuildTarget.Switch, "Builds/Switch/Rise.nsp"),
         };
 
         public static void ConfigurePlatformSettings(BuildTarget target)
         {
-            PlayerSettings.companyName = "Rise Studios Lagos";
+            PlayerSettings.companyName = "Rise Studios";
             PlayerSettings.productName = "Rise: Hustle or Die Trying";
             PlayerSettings.bundleVersion = "1.2.0";
             var group = BuildPipeline.GetBuildTargetGroup(target);
             if (group != BuildTargetGroup.Unknown)
-                PlayerSettings.SetApplicationIdentifier(UnityEditor.Build.NamedBuildTarget.FromBuildTargetGroup(group), "com.riselagos.game");
+                PlayerSettings.SetApplicationIdentifier(UnityEditor.Build.NamedBuildTarget.FromBuildTargetGroup(group), "com.risestudios.rise");
 
             switch (target)
             {
@@ -55,8 +65,34 @@ namespace Rise.EditorTools
                     EditorUserBuildSettings.SetPlatformSettings("Standalone", "OSXUniversal", "Architecture", "x64ARM64");
                     break;
                 case BuildTarget.WebGL:
+                    var webTarget = UnityEditor.Build.NamedBuildTarget.WebGL;
+                    PlayerSettings.SetIl2CppCodeGeneration(webTarget, UnityEditor.Build.Il2CppCodeGeneration.OptimizeSize);
+                    PlayerSettings.SetManagedStrippingLevel(webTarget, ManagedStrippingLevel.High);
+                    PlayerSettings.stripEngineCode = true;
+                    PlayerSettings.stripUnusedMeshComponents = true;
+                    PlayerSettings.WebGL.dataCaching = true;
                     PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Gzip;
                     PlayerSettings.WebGL.decompressionFallback = true;
+                    PlayerSettings.WebGL.exceptionSupport = WebGLExceptionSupport.ExplicitlyThrownExceptionsOnly;
+                    PlayerSettings.WebGL.debugSymbolMode = WebGLDebugSymbolMode.Off;
+                    PlayerSettings.WebGL.wasm2023 = true;
+                    PlayerSettings.WebGL.initialMemorySize = 128;
+                    PlayerSettings.WebGL.memoryGrowthMode = WebGLMemoryGrowthMode.Geometric;
+                    var graphics = AssetDatabase.LoadAssetAtPath<Object>("ProjectSettings/GraphicsSettings.asset");
+                    if (graphics != null)
+                    {
+                        var gso = new SerializedObject(graphics);
+                        var brgProp = gso.FindProperty("m_BrgStripping");
+                        if (brgProp != null && brgProp.intValue != (int)UnityEditor.Rendering.BatchRendererGroupStrippingMode.StripAll)
+                        {
+                            brgProp.intValue = (int)UnityEditor.Rendering.BatchRendererGroupStrippingMode.StripAll;
+                            gso.ApplyModifiedPropertiesWithoutUndo();
+                        }
+                    }
+                    var webUserSettings = System.Type.GetType("UnityEditor.WebGL.UserBuildSettings, UnityEditor.WebGL.Extensions");
+                    var codeOptProp = webUserSettings?.GetProperty("codeOptimization", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+                    if (codeOptProp != null)
+                        codeOptProp.SetValue(null, System.Enum.Parse(codeOptProp.PropertyType, "DiskSizeLTO"));
                     break;
                 case BuildTarget.iOS:
                     PlayerSettings.iOS.targetOSVersionString = "15.0";
@@ -94,19 +130,30 @@ namespace Rise.EditorTools
             return count;
         }
 
+        [MenuItem("RISE/Build All Local Players")]
+        public static void BuildAllLocalPlayers()
+        {
+            BuildMac();
+            BuildWebGL();
+            BuildWindows();
+            BuildiOS();
+            BuildAndroid();
+            ConfigurePlatformSettings(BuildTarget.StandaloneOSX);
+        }
+
         [MenuItem("RISE/Build macOS Player")]
         public static void BuildMac()
         {
             // Universal (Intel + Apple Silicon): the default is Apple Silicon only, which cannot launch on Intel Macs.
             ConfigurePlatformSettings(BuildTarget.StandaloneOSX);
-            BuildPlayer(BuildTarget.StandaloneOSX, "Builds/Rise-Lagos.app");
+            BuildPlayer(BuildTarget.StandaloneOSX, "Builds/Rise.app");
         }
 
         [MenuItem("RISE/Build Windows Player")]
         public static void BuildWindows()
         {
             ConfigurePlatformSettings(BuildTarget.StandaloneWindows64);
-            BuildPlayer(BuildTarget.StandaloneWindows64, "Builds/Windows/Rise-Lagos.exe");
+            BuildPlayer(BuildTarget.StandaloneWindows64, "Builds/Windows/Rise.exe");
         }
 
         [MenuItem("RISE/Build WebGL Player")]
@@ -132,7 +179,7 @@ namespace Rise.EditorTools
         public static void BuildAndroid()
         {
             ConfigurePlatformSettings(BuildTarget.Android);
-            BuildPlayer(BuildTarget.Android, "Builds/Android/Rise-Lagos.apk");
+            BuildPlayer(BuildTarget.Android, "Builds/Android/Rise.apk");
         }
 
         [MenuItem("RISE/Build PlayStation 5 Player")]
@@ -167,7 +214,7 @@ namespace Rise.EditorTools
         public static void BuildSwitch()
         {
             ConfigurePlatformSettings(BuildTarget.Switch);
-            BuildPlayer(BuildTarget.Switch, "Builds/Switch/Rise-Lagos.nsp");
+            BuildPlayer(BuildTarget.Switch, "Builds/Switch/Rise.nsp");
         }
 
         static void PatchWebGLIndex(string indexPath)
@@ -195,6 +242,21 @@ namespace Rise.EditorTools
             }
         }
 
+        public static BuildResult LastBuildResult { get; private set; } = BuildResult.Unknown;
+
+        static void RunUnixTool(string bin, params string[] toolArgs)
+        {
+            if (!System.IO.File.Exists(bin)) return;
+            try
+            {
+                var psi = new System.Diagnostics.ProcessStartInfo(bin) { UseShellExecute = false, CreateNoWindow = true };
+                foreach (var a in toolArgs) psi.ArgumentList.Add(a);
+                using var proc = System.Diagnostics.Process.Start(psi);
+                proc?.WaitForExit(120000);
+            }
+            catch { }
+        }
+
         static void BuildPlayer(BuildTarget target, string output)
         {
             if (Application.platform != RuntimePlatform.WindowsEditor)
@@ -205,13 +267,55 @@ namespace Rise.EditorTools
             var group = BuildPipeline.GetBuildTargetGroup(target);
             if (!BuildPipeline.IsBuildTargetSupported(group, target))
             {
+                LastBuildResult = BuildResult.Unknown;
                 Debug.LogWarning($"RISE: {target} settings configured for '{output}', but the {target} playback engine module is not installed in this Unity Editor installation.");
                 return;
             }
-            var options = new BuildPlayerOptions { scenes = new[] { ScenePath }, locationPathName = output, target = target, options = BuildOptions.None };
+
+            // On macOS ExFAT external volumes (/Volumes/...), AppleDouble (._*) resource-fork files inside
+            // Library/PlayerDataCache get truncated to 0 bytes when Bee copies them directly onto ExFAT,
+            // failing the final CopyFiles size check. Stage the build onto APFS (/tmp) and ditto --norsrc back.
+            string fullOutput = System.IO.Path.GetFullPath(output);
+            bool stageOnApfs = Application.platform == RuntimePlatform.OSXEditor && fullOutput.StartsWith("/Volumes/");
+            string stageRoot = "/tmp/rise-unity-build-" + System.Diagnostics.Process.GetCurrentProcess().Id;
+            string buildLocation = output;
+
+            if (stageOnApfs)
+            {
+                RunUnixTool("/usr/sbin/dot_clean", "-m", "Library/PlayerDataCache", "Library/Bee");
+                if (System.IO.Directory.Exists(stageRoot))
+                    System.IO.Directory.Delete(stageRoot, true);
+                buildLocation = System.IO.Path.Combine(stageRoot, output);
+                var parentDir = System.IO.Path.GetDirectoryName(buildLocation);
+                if (!string.IsNullOrEmpty(parentDir))
+                    System.IO.Directory.CreateDirectory(parentDir);
+            }
+
+            var options = new BuildPlayerOptions { scenes = new[] { ScenePath }, locationPathName = buildLocation, target = target, options = BuildOptions.None };
             var report = BuildPipeline.BuildPlayer(options);
             var summary = report.summary;
-            Debug.Log($"RISE: {target} build {summary.result}, {summary.totalSize / (1024 * 1024)} MB, {summary.totalErrors} errors → {summary.outputPath}");
+            LastBuildResult = summary.result;
+
+            if (stageOnApfs && summary.result == BuildResult.Succeeded)
+            {
+                RunUnixTool("/usr/bin/find", stageRoot, "-name", "._*", "-delete");
+                bool isFileTarget = System.IO.Path.HasExtension(output) && !output.EndsWith(".app", System.StringComparison.OrdinalIgnoreCase);
+                string copySrc = isFileTarget ? System.IO.Path.GetDirectoryName(buildLocation) : buildLocation;
+                string copyDst = isFileTarget ? System.IO.Path.GetDirectoryName(fullOutput) : fullOutput;
+                if (System.IO.Directory.Exists(copyDst))
+                    System.IO.Directory.Delete(copyDst, true);
+                else if (System.IO.File.Exists(copyDst))
+                    System.IO.File.Delete(copyDst);
+                var outParent = System.IO.Path.GetDirectoryName(copyDst);
+                if (!string.IsNullOrEmpty(outParent))
+                    System.IO.Directory.CreateDirectory(outParent);
+                RunUnixTool("/usr/bin/ditto", "--norsrc", copySrc, copyDst);
+                if (System.IO.Directory.Exists(stageRoot))
+                    System.IO.Directory.Delete(stageRoot, true);
+            }
+
+            string reportedPath = stageOnApfs ? fullOutput : summary.outputPath;
+            Debug.Log($"RISE: {target} build {summary.result}, {summary.totalSize / (1024 * 1024)} MB, {summary.totalErrors} errors → {reportedPath}");
             if (Application.isBatchMode && summary.result != BuildResult.Succeeded) EditorApplication.Exit(1);
         }
 

@@ -436,7 +436,7 @@ namespace Rise.Entities
         {
             Load();
             var rig = new RigInstance { Cesium = cesium && CesiumAvailable };
-            var srcPrefab = rig.Cesium ? cesiumPrefab : (prefab != null ? prefab : cesiumPrefab);
+            var srcPrefab = prefab != null ? prefab : cesiumPrefab;
             var go = Object.Instantiate(srcPrefab, parent, false);
             go.name = rig.Cesium ? "Rig (CesiumMan)" : "Rig";
             rig.Root = go;
@@ -631,6 +631,9 @@ namespace Rise.Entities
             var hairMat = new Material(ShaderLib.Lit) { name = "HairMat", color = new Color(0.08f, 0.06f, 0.05f) };
             hairMat.SetFloat("_Smoothness", 0.22f);
             rig.Hair.Add(hairMat);
+            var beardMat = new Material(ShaderLib.Lit) { name = "BeardMat", color = new Color(0.08f, 0.06f, 0.05f) };
+            beardMat.SetFloat("_Smoothness", 0.22f);
+            rig.Hair.Add(beardMat);
 
             var capMat = new Material(ShaderLib.Lit) { name = "HeadwearCapMat", color = new Color(0.12f, 0.23f, 0.37f) };
             capMat.SetFloat("_Smoothness", 0.32f);
@@ -733,7 +736,7 @@ namespace Rise.Entities
                 // ---- Sculpted 3D Facial Hair on Head (Beard, Goatee, Moustache) ----
                 void AddBeardPart(Transform group, string n, PrimitiveType pt, Vector3 pos, Vector3 sc, Quaternion? rot = null)
                 {
-                    var t = SubPart(group, n, pt, pos, sc, hairMat, rot);
+                    var t = SubPart(group, n, pt, pos, sc, beardMat, rot);
                     rig.BeardRenderers.Add(t.GetComponent<Renderer>());
                 }
 
@@ -1322,7 +1325,44 @@ namespace Rise.Entities
                         Color col = src.HasProperty("baseColorFactor") ? src.GetColor("baseColorFactor") : src.color;
                         lit.color = col;
                         if (lit.HasProperty("_BaseColor")) lit.SetColor("_BaseColor", col);
-                        lit.SetFloat("_Smoothness", smoothness);
+
+                        // Preserve Principled BSDF metallic & roughness factors from Blender / glTFast
+                        float matSmooth = smoothness;
+                        if (src.HasProperty("roughnessFactor"))
+                            matSmooth = Mathf.Clamp01(1f - src.GetFloat("roughnessFactor"));
+                        else if (src.HasProperty("_Smoothness"))
+                            matSmooth = src.GetFloat("_Smoothness");
+                        lit.SetFloat("_Smoothness", matSmooth);
+
+                        if (lit.HasProperty("_Metallic"))
+                        {
+                            float metallic = src.HasProperty("metallicFactor") ? Mathf.Clamp01(src.GetFloat("metallicFactor")) : 0f;
+                            lit.SetFloat("_Metallic", metallic);
+                        }
+
+                        Texture bump = src.HasProperty("bumpTexture") ? src.GetTexture("bumpTexture")
+                            : (src.HasProperty("normalTexture") ? src.GetTexture("normalTexture") : null);
+                        if (bump != null && lit.HasProperty("_BumpMap"))
+                        {
+                            lit.EnableKeyword("_NORMALMAP");
+                            lit.SetTexture("_BumpMap", bump);
+                        }
+                        if (src.HasProperty("occlusionTexture") && lit.HasProperty("_OcclusionMap"))
+                        {
+                            var occ = src.GetTexture("occlusionTexture");
+                            if (occ != null) lit.SetTexture("_OcclusionMap", occ);
+                        }
+                        if (src.HasProperty("emissiveFactor"))
+                        {
+                            Color em = src.GetColor("emissiveFactor");
+                            if (em.maxColorComponent > 0.02f)
+                            {
+                                lit.EnableKeyword("_EMISSION");
+                                lit.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
+                                lit.SetColor("_EmissionColor", em);
+                            }
+                        }
+                        lit.enableInstancing = true;
                         glbLitMatCache[src] = lit;
                     }
                     mats[i] = lit;

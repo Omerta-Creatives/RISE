@@ -261,25 +261,28 @@ export const MODELS = {
   // ----------------------------------------------------------
 
   danfo: [
+    'lagos_danfo_t3',
+    'lagos_molue_bus',
     'danfo_vanagon',
   ],
 
   keke: [
+    'lagos_keke_napep',
     'keke_bajaj_re',
   ],
 
   korope: [
+    'lagos_korope_minibus',
     'suzuki_carry_minivan',
   ],
 
   okada: [
+    'lagos_okada_boxer',
     'suzuki_gsx-r750',
   ],
 
-  // Temporary BRT model.
-  // Replace with a true Lagos BRT GLB when available.
   brt: [
-    'volkswagen_crafter',
+    'lamata_brt_bus',
   ],
 
   // ----------------------------------------------------------
@@ -287,10 +290,12 @@ export const MODELS = {
   // ----------------------------------------------------------
 
   police: [
+    'npf_hilux_patrol',
     'police',
   ],
 
   lawma: [
+    'lawma_compactor_truck',
     'garbage-truck',
   ],
 
@@ -299,14 +304,17 @@ export const MODELS = {
   ],
 
   ambulance: [
+    'lasambus_ambulance',
     'ambulance',
   ],
 
   army: [
     '2003-gmc-topkick-c6500',
+    'npf_hilux_patrol',
   ],
 
   tanker: [
+    'nnpc_fuel_tanker',
     'heavy_commercial_vehicle_hcv',
   ],
 

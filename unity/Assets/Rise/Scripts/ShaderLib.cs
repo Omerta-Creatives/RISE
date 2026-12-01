@@ -2,11 +2,14 @@ using UnityEngine;
 
 namespace Rise
 {
-    // The shaders and procedural micro-detail textures the game builds materials from at runtime.
+    // The shaders, Blender-baked PBR surface textures + tangent-space normal maps, and fallback procedural micro-detail
+    // textures the game builds materials from at runtime.
     public static class ShaderLib
     {
         static Shader lit, unlit, particles;
-        static Texture2D asphaltTex, pavementTex, brickTex, checkerTex, tattooTex, skyDomeTex;
+        static Texture2D asphaltTex, asphaltNormalTex, pavementTex, pavementNormalTex, brickTex, brickNormalTex;
+        static Texture2D earthTex, earthNormalTex, waterNormalTex, parquetTex, parquetNormalTex, marbleTex, marbleNormalTex;
+        static Texture2D checkerTex, tattooTex, skyDomeTex;
         static Cubemap envCubemap;
 
         static Shader From(string materialName, string shaderName)
@@ -17,7 +20,7 @@ namespace Rise
             return s;
         }
 
-        public static Shader Lit => lit != null ? lit : lit = From("NR_Lit", "Universal Render Pipeline/Lit");
+        public static Shader Lit => lit != null ? lit : lit = From("NR_LitNormal", "Universal Render Pipeline/Lit") ?? From("NR_Lit", "Universal Render Pipeline/Lit");
         public static Shader Unlit => unlit != null ? unlit : unlit = From("NR_Unlit", "Universal Render Pipeline/Unlit");
         public static Shader ParticlesUnlit => particles != null ? particles : particles = From("NR_ParticlesUnlit", "Universal Render Pipeline/Particles/Unlit");
 
@@ -28,11 +31,33 @@ namespace Rise
             return ((n ^ (n >> 16)) & 0x7fffffff) / (float)0x7fffffff;
         }
 
-        // Tileable asphalt aggregate texture for realistic road surfaces.
+        public static void ApplyNormalMap(Material mat, Texture2D normalTex, Vector2 tiling, float bumpScale = 1.0f)
+        {
+            if (mat == null || normalTex == null || !mat.HasProperty("_BumpMap")) return;
+            mat.EnableKeyword("_NORMALMAP");
+            mat.SetTexture("_BumpMap", normalTex);
+            mat.SetTextureScale("_BumpMap", tiling);
+            if (mat.HasProperty("_BumpScale")) mat.SetFloat("_BumpScale", bumpScale);
+        }
+
+        public static Texture2D AsphaltNormalTex => asphaltNormalTex != null ? asphaltNormalTex : (asphaltNormalTex = Resources.Load<Texture2D>("Textures/asphalt_normal"));
+        public static Texture2D PavementNormalTex => pavementNormalTex != null ? pavementNormalTex : (pavementNormalTex = Resources.Load<Texture2D>("Textures/pavement_normal"));
+        public static Texture2D BrickNormalTex => brickNormalTex != null ? brickNormalTex : (brickNormalTex = Resources.Load<Texture2D>("Textures/plaster_wall_normal"));
+        public static Texture2D EarthTex => earthTex != null ? earthTex : (earthTex = Resources.Load<Texture2D>("Textures/earth_grass_albedo"));
+        public static Texture2D EarthNormalTex => earthNormalTex != null ? earthNormalTex : (earthNormalTex = Resources.Load<Texture2D>("Textures/earth_grass_normal"));
+        public static Texture2D WaterNormalTex => waterNormalTex != null ? waterNormalTex : (waterNormalTex = Resources.Load<Texture2D>("Textures/water_normal"));
+        public static Texture2D ParquetTex => parquetTex != null ? parquetTex : (parquetTex = Resources.Load<Texture2D>("Textures/interior_parquet_albedo"));
+        public static Texture2D ParquetNormalTex => parquetNormalTex != null ? parquetNormalTex : (parquetNormalTex = Resources.Load<Texture2D>("Textures/interior_parquet_normal"));
+        public static Texture2D MarbleTex => marbleTex != null ? marbleTex : (marbleTex = Resources.Load<Texture2D>("Textures/interior_marble_albedo"));
+        public static Texture2D MarbleNormalTex => marbleNormalTex != null ? marbleNormalTex : (marbleNormalTex = Resources.Load<Texture2D>("Textures/interior_marble_normal"));
+
+        // Tileable asphalt aggregate texture for realistic road surfaces (Blender PBR map with procedural fallback).
         public static Texture2D AsphaltTex
         {
             get
             {
+                if (asphaltTex != null) return asphaltTex;
+                asphaltTex = Resources.Load<Texture2D>("Textures/asphalt_albedo");
                 if (asphaltTex != null) return asphaltTex;
                 const int S = 128;
                 asphaltTex = new Texture2D(S, S, TextureFormat.RGBA32, true) { name = "NR_AsphaltTex", wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Bilinear };
@@ -54,11 +79,13 @@ namespace Rise
             }
         }
 
-        // Tileable concrete sidewalk / boardwalk paver texture with joints.
+        // Tileable concrete sidewalk / boardwalk paver texture with joints (Blender PBR map with procedural fallback).
         public static Texture2D PavementTex
         {
             get
             {
+                if (pavementTex != null) return pavementTex;
+                pavementTex = Resources.Load<Texture2D>("Textures/pavement_albedo");
                 if (pavementTex != null) return pavementTex;
                 const int S = 128;
                 pavementTex = new Texture2D(S, S, TextureFormat.RGBA32, true) { name = "NR_PavementTex", wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Bilinear };
@@ -82,11 +109,13 @@ namespace Rise
             }
         }
 
-        // Tileable weathered masonry / brick facade texture for urban buildings.
+        // Tileable weathered masonry / sandcrete stucco facade texture for urban buildings.
         public static Texture2D BrickTex
         {
             get
             {
+                if (brickTex != null) return brickTex;
+                brickTex = Resources.Load<Texture2D>("Textures/plaster_wall_albedo");
                 if (brickTex != null) return brickTex;
                 const int S = 128;
                 brickTex = new Texture2D(S, S, TextureFormat.RGBA32, true) { name = "NR_BrickTex", wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Bilinear };
@@ -162,11 +191,13 @@ namespace Rise
             }
         }
 
-        // Procedural atmospheric sky texture (horizon glow, warm sunset/golden-hour clouds, zenith gradient).
+        // Equirectangular West African atmospheric sky panorama (Blender-generated 1024x512 with procedural fallback).
         public static Texture2D SkyDomeTex
         {
             get
             {
+                if (skyDomeTex != null) return skyDomeTex;
+                skyDomeTex = Resources.Load<Texture2D>("Textures/sky_lagos_equirect");
                 if (skyDomeTex != null) return skyDomeTex;
                 const int W = 256, H = 128;
                 skyDomeTex = new Texture2D(W, H, TextureFormat.RGBA32, false) { name = "NR_SkyDomeTex", wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Bilinear };

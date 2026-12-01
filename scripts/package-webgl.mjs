@@ -320,7 +320,7 @@ for (const p of [zipPath, buildsWebglZipPath]) {
   if (existsSync(p)) rmSync(p, { force: true });
 }
 
-execFileSync('zip', ['-r', '-q', zipPath, 'index.html', 'Build', 'TemplateData', '-x', '*.DS_Store'], {
+execFileSync('zip', ['-r', '-q', zipPath, 'index.html', 'Build', 'TemplateData', '-x', '*.DS_Store', '-x', '*/._*', '-x', '._*'], {
   cwd: webglDir,
   stdio: 'inherit',
 });
@@ -330,6 +330,7 @@ const mb = bytes => (bytes / (1024 * 1024)).toFixed(1);
 const zipSize = statSync(zipPath).size;
 console.log(`Packaged ${zipPath} and ${buildsWebglZipPath} (${mb(zipSize)} MB)`);
 for (const entry of readdirSync(buildDir)) {
+  if (entry.startsWith('._')) continue;
   const s = statSync(join(buildDir, entry)).size;
   console.log(`  Build/${entry}: ${mb(s)} MB`);
 }

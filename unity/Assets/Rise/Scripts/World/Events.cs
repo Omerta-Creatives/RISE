@@ -283,12 +283,13 @@ namespace Rise.World
             desk.GetComponent<MeshRenderer>().sharedMaterial = Mat("#f2efe9");
             encounterProps.Add(desk);
 
-            var beacon = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            var beacon = GameObject.CreatePrimitive(PrimitiveType.Cube);
             beacon.name = "Historic Encounter Beacon";
             Destroy(beacon.GetComponent<Collider>());
             beacon.transform.SetParent(transform, false);
-            beacon.transform.position = pos + Vector3.up * 3.3f;
-            beacon.transform.localScale = new Vector3(0.5f, 0.5f, 0.5f);
+            beacon.transform.position = pos + Vector3.up * 2.95f;
+            beacon.transform.localRotation = Quaternion.Euler(45f, 45f, 45f);
+            beacon.transform.localScale = new Vector3(0.26f, 0.26f, 0.26f);
             beacon.GetComponent<MeshRenderer>().sharedMaterial = Mat(canopyHex);
             Label(beacon.transform, $"[{ev.Category.ToUpperInvariant()}] {ev.Title.ToUpperInvariant()}");
             encounterProps.Add(beacon);
@@ -316,19 +317,38 @@ namespace Rise.World
 
         void Update()
         {
-            float dt = Time.deltaTime; bool night = clock != null && (clock.Clock > 18.5f || clock.Clock < 6f);
+            float dt = Time.deltaTime;
+            float h = clock != null ? clock.Clock : 12f;
+            bool night = clock != null && (h > 18.5f || h < 6f);
+            bool lateNight = clock != null && (h >= 21.5f || h < 6f);
             if (Outage > 0f) { Outage -= dt; if (Outage <= 0f) { Outage = 0f; Notify?.Invoke("NEPA", "Up NEPA! Light don come back."); } }
             else { outageT -= dt; if (outageT <= 0f) { outageT = Random.Range(120f, 260f); if (night && Random.value < 0.6f) { Outage = Random.Range(50f, 120f); Notify?.Invoke("NEPA", "NEPA don take light! Generators dey hum across Surulere."); } } }
 
             if (Current != null)
             {
                 Current.until -= dt;
-                if (Current.until <= 0f) { bool works = Current.works; Clear(); Notify?.Invoke(works ? "LASTMA" : "Traffic", works ? "Road works done — lane open again." : "Go-slow don clear."); }
+                // Auto-clear daytime "go-slow" congestion once late night arrives so roads don't stay gridlocked at 2 AM
+                if (lateNight && !Current.flood && !Current.works && !Current.wreck)
+                {
+                    Clear();
+                    Notify?.Invoke("Traffic", "Night road don clear — free flow till morning.");
+                }
+                else if (Current.until <= 0f)
+                {
+                    bool works = Current.works;
+                    Clear();
+                    Notify?.Invoke(works ? "LASTMA" : "Traffic", works ? "Road works done — lane open again." : "Go-slow don clear.");
+                }
             }
             else
             {
                 if (weather != null && weather.Storm) { StartFlood(); return; }
-                jamT -= dt; if (jamT <= 0f) { jamT = Random.Range(90f, 200f); if (Random.value < 0.7f) StartJam(); }
+                // Only spawn random go-slow and road-works hold-ups during daytime/evening commute hours (06:00–21:30)
+                if (!lateNight)
+                {
+                    jamT -= dt;
+                    if (jamT <= 0f) { jamT = Random.Range(90f, 200f); if (Random.value < 0.7f) StartJam(); }
+                }
             }
 
             if (ActiveEncounter != null)
@@ -421,12 +441,13 @@ namespace Rise.World
                 }
             }
 
-            var beacon = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            var beacon = GameObject.CreatePrimitive(PrimitiveType.Cube);
             beacon.name = "Encounter beacon";
             Destroy(beacon.GetComponent<Collider>());
             beacon.transform.SetParent(transform, false);
-            beacon.transform.position = pos + Vector3.up * 2.8f;
-            beacon.transform.localScale = new Vector3(0.45f, 0.45f, 0.45f);
+            beacon.transform.position = pos + Vector3.up * 2.35f;
+            beacon.transform.localRotation = Quaternion.Euler(45f, 45f, 45f);
+            beacon.transform.localScale = new Vector3(0.24f, 0.24f, 0.24f);
             beacon.GetComponent<MeshRenderer>().sharedMaterial = Mat("#ffc52f");
             Label(beacon.transform, ActiveEncounter.title.ToUpper());
             encounterProps.Add(beacon);
@@ -495,10 +516,10 @@ namespace Rise.World
         static void Label(Transform parent, string text)
         {
             var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            var go = new GameObject("Label"); go.transform.SetParent(parent, false); go.transform.localPosition = new Vector3(0, 0, -0.6f);
-            go.transform.localScale = new Vector3(1f / Mathf.Max(0.01f, parent.localScale.x), 1f / Mathf.Max(0.01f, parent.localScale.y), 1f);
-            var tm = go.AddComponent<TextMesh>(); tm.text = text; tm.font = font; tm.fontSize = 48; tm.characterSize = 0.06f; tm.fontStyle = FontStyle.Bold;
-            tm.anchor = TextAnchor.MiddleCenter; tm.alignment = TextAlignment.Center; tm.color = new Color(0.03f, 0.06f, 0.05f);
+            var go = new GameObject("Label"); go.transform.SetParent(parent, false); go.transform.localPosition = new Vector3(0f, 1.35f, 0f);
+            go.transform.localScale = new Vector3(1f / Mathf.Max(0.01f, parent.localScale.x), 1f / Mathf.Max(0.01f, parent.localScale.y), 1f / Mathf.Max(0.01f, parent.localScale.z));
+            var tm = go.AddComponent<TextMesh>(); tm.text = text; tm.font = font; tm.fontSize = 36; tm.characterSize = 0.028f; tm.fontStyle = FontStyle.Bold;
+            tm.anchor = TextAnchor.MiddleCenter; tm.alignment = TextAlignment.Center; tm.color = new Color(1.0f, 0.88f, 0.28f);
             go.GetComponent<MeshRenderer>().sharedMaterial = font.material;
             go.AddComponent<Entities.FacingLabel>();
         }

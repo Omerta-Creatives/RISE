@@ -84,6 +84,7 @@ namespace Rise
 
             var sun = FindSun();
             Clock = gameObject.AddComponent<DayNightCycle>();
+            Clock.WaterMat = Builder.WaterMat;
             Clock.Init(sun, state.S.clock, Data.meta.hoursPerSecond, Builder.LampHead);
             Clock.Day = Mathf.Max(1, state.S.day);
 

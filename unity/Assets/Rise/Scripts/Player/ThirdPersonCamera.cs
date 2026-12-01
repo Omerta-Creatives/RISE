@@ -7,25 +7,39 @@ namespace Rise.Player
     // round over a second instead of snapping: the feel described in README "Camera and controller feel".
     public class ThirdPersonCamera : MonoBehaviour
     {
+        public static ThirdPersonCamera I { get; private set; }
         public Transform Target;
         public PlayerController Player;
         public float Distance = 6.8f, Height = 1.9f, Yaw = 180f, Pitch = 14f;
-        public float MouseSensitivity = 2.2f, KeyYawSpeed = 110f, BaseFov = 60f, SprintFov = 69f;
+        public float MouseSensitivity = 2.2f, KeyYawSpeed = 110f, BaseFov = 60f, SprintFov = 69f, NosFov = 75f;
         public bool IndoorMode { get; private set; }
+        public float Trauma { get; private set; }
 
         Camera cam;
         Vehicles.VehicleController vehicle;
         Transform driving;
         Vector3 posVelocity, lookPoint;
         float currentDistance, lastLookInput, smoothTime = 0.07f, targetDistance, targetHeight;
+        float landOffset, landVel, cornerRoll, cornerLookShift;
         bool lookPointReady;
 
         void Awake()
         {
+            I = this;
             cam = GetComponent<Camera>();
             currentDistance = targetDistance = Distance; targetHeight = Height;
             Cursor.lockState = CursorLockMode.Locked;
             Cursor.visible = false;
+        }
+
+        public void AddShake(float amount)
+        {
+            Trauma = Mathf.Clamp01(Trauma + Mathf.Max(0f, amount));
+        }
+
+        public void OnLand(float intensity01)
+        {
+            landVel -= Mathf.Lerp(0.9f, 2.2f, Mathf.Clamp01(intensity01));
         }
 
         public void SetIndoor(bool indoor)
@@ -36,6 +50,21 @@ namespace Rise.Player
                 targetDistance = indoor ? 4.4f : 6.8f;
                 targetHeight = indoor ? 1.55f : 1.9f;
             }
+            Snap();
+        }
+
+        public void Snap()
+        {
+            if (Target == null) return;
+            Distance = currentDistance = targetDistance;
+            Height = targetHeight;
+            posVelocity = Vector3.zero;
+            var pivot = Target.position + Vector3.up * Height;
+            var rot = Quaternion.Euler(Pitch, Yaw, 0f);
+            transform.position = pivot + (rot * Vector3.back) * currentDistance;
+            lookPoint = pivot;
+            lookPointReady = true;
+            transform.rotation = Quaternion.LookRotation(lookPoint - transform.position, Vector3.up);
         }
 
         public void SetDriving(Transform vehicleTransform)
@@ -49,16 +78,23 @@ namespace Rise.Player
             lastLookInput = -10f;   // let the camera swing behind the vehicle
         }
 
+        public static bool KeepCursorUnlocked;
+
         void Update()
         {
+            if (KeepCursorUnlocked)
+            {
+                if (Cursor.lockState == CursorLockMode.Locked) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; }
+                return;
+            }
             if (GameInput.EscapePressed) { bool locked = Cursor.lockState == CursorLockMode.Locked; Cursor.lockState = locked ? CursorLockMode.None : CursorLockMode.Locked; Cursor.visible = locked; }
-            if (Cursor.lockState != CursorLockMode.Locked && GameInput.ClickPressed) { Cursor.lockState = CursorLockMode.Locked; Cursor.visible = false; }
         }
 
         void LateUpdate()
         {
             if (Target == null) return;
             float dt = Time.deltaTime;
+            if (dt <= 0.00001f) return;   // Guard SmoothDamp & exponential damping when paused (Time.timeScale == 0)
             var look = GameInput.LookDelta;
             float mx = look.x, my = look.y;
             if (GameInput.LookLeftKey) mx -= KeyYawSpeed * dt / MouseSensitivity;
@@ -78,7 +114,18 @@ namespace Rise.Player
             Distance = Mathf.Lerp(Distance, targetDistance, 1f - Mathf.Exp(-3f * dt));
             Height = Mathf.Lerp(Height, targetHeight, 1f - Mathf.Exp(-3f * dt));
 
-            var pivot = Target.position + Vector3.up * Height;
+            // Damped spring for jump touchdown impulse + subtle sprint stride cadence
+            landVel += (-42f * landOffset - 11f * landVel) * dt;
+            landOffset = Mathf.Clamp(landOffset + landVel * dt, -0.22f, 0.12f);
+            float bob = driving == null && Player != null ? Player.StrideBob : 0f;
+
+            // Subtle cornering apex look-shift & horizon bank when driving fast
+            float targetShift = vehicle != null ? Mathf.Clamp(vehicle.SteerAngle01 * (vehicle.Kmh / 85f) * 0.55f, -0.65f, 0.65f) : 0f;
+            float targetRoll = vehicle != null ? Mathf.Clamp(-vehicle.LateralG * 1.15f, -1.8f, 1.8f) : 0f;
+            cornerLookShift = Mathf.Lerp(cornerLookShift, targetShift, 1f - Mathf.Exp(-6f * dt));
+            cornerRoll = Mathf.Lerp(cornerRoll, targetRoll, 1f - Mathf.Exp(-7f * dt));
+
+            var pivot = Target.position + Vector3.up * (Height + landOffset + bob) + (driving != null ? driving.right * cornerLookShift : Vector3.zero);
             var rot = Quaternion.Euler(Pitch, Yaw, 0f);
             var back = rot * Vector3.back;
 
@@ -94,12 +141,30 @@ namespace Rise.Player
 
             if (!lookPointReady) { lookPoint = pivot; lookPointReady = true; }
             lookPoint = Vector3.Lerp(lookPoint, pivot, 1f - Mathf.Exp(-12f * dt));
-            transform.rotation = Quaternion.LookRotation(lookPoint - transform.position, Vector3.up);
+            var baseRot = Quaternion.LookRotation(lookPoint - transform.position, Vector3.up) * Quaternion.Euler(0f, 0f, cornerRoll);
+
+            if (Trauma > 0.001f)
+            {
+                float shake = Trauma * Trauma;
+                float t = Time.unscaledTime * 28f;
+                float sx = (Mathf.PerlinNoise(t, 1.3f) - 0.5f) * 2f * 2.2f * shake;
+                float sy = (Mathf.PerlinNoise(2.7f, t) - 0.5f) * 2f * 2.2f * shake;
+                float sz = (Mathf.PerlinNoise(t, 5.1f) - 0.5f) * 2f * 1.6f * shake;
+                transform.rotation = baseRot * Quaternion.Euler(sx, sy, sz);
+                Trauma = Mathf.Max(0f, Trauma - 1.85f * dt);
+            }
+            else
+            {
+                transform.rotation = baseRot;
+            }
 
             if (cam != null)
             {
+                bool nosBoost = vehicle != null && vehicle.HasNos && GameInput.Sprint && vehicle.Kmh > 35f;
                 float speed01 = vehicle != null ? Mathf.Clamp01(vehicle.Kmh / 110f) : (Player != null && Player.IsRunning ? Player.Speed01 : 0f);
-                cam.fieldOfView = Mathf.Lerp(cam.fieldOfView, Mathf.Lerp(BaseFov, SprintFov, speed01), 1f - Mathf.Exp(-4f * dt));
+                float targetFov = nosBoost ? NosFov : Mathf.Lerp(BaseFov, SprintFov, speed01);
+                cam.fieldOfView = Mathf.Lerp(cam.fieldOfView, targetFov, 1f - Mathf.Exp(-4.5f * dt));
+                World.PostFx.SetSpeedEffects(vehicle != null ? speed01 : 0f, nosBoost);
             }
         }
     }

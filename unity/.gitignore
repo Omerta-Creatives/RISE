@@ -27,8 +27,10 @@ Builds/
 .vscode/
 # OS
 .DS_Store
-# Crash reports
+._*
+# Crash reports & transient test-runner player info
 sysinfo.txt
+Assets/Resources/PerformanceTestRun*.json*
 *.apk
 *.aab
 *.unitypackage

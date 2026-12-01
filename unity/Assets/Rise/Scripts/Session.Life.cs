@@ -90,6 +90,11 @@ namespace Rise
                 m.Options.Add(new MenuOption { Label = $"Change prices (now {o.price})", Action = () => State.CyclePrice(b) });
                 AddStaffOptions(m, b);
             }
+            if (!InInterior)
+            {
+                string bKind = b.id != null && (b.id.Contains("buka") || b.id.Contains("food") || b.id.Contains("suya")) ? "restaurant" : "shop";
+                m.Options.Add(new MenuOption { Label = $"Step inside {b.name}", Action = () => { PhoneOpen = false; EnterInterior(b.name, bKind, () => OpenBusinessMenu(b)); } });
+            }
             m.Options.Add(new MenuOption { Label = "Leave", Action = null });
             OpenMenu(m);
         }

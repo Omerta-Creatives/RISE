@@ -11,8 +11,8 @@ namespace Rise.World
     public class QualityGovernor : MonoBehaviour
     {
         public static readonly string[] Names = { "Low", "Medium", "High" };
-        static readonly float[] ScaleCap = { 0.75f, 0.9f, 1f };
-        static readonly float[] ShadowRange = { 60f, 120f, 160f };
+        static readonly float[] ScaleCap = { 0.75f, 0.92f, 1f };
+        static readonly float[] ShadowRange = { 65f, 130f, 195f };
         static readonly float[] DynSteps = { 1f, 0.85f, 0.7f, 0.55f };
 
         public int Level { get; private set; } = 2;
@@ -47,7 +47,7 @@ namespace Rise.World
                 var go = new GameObject("Environment probe"); go.transform.SetParent(transform, false);
                 Probe = go.AddComponent<ReflectionProbe>();
                 Probe.mode = ReflectionProbeMode.Realtime; Probe.refreshMode = ReflectionProbeRefreshMode.ViaScripting; Probe.timeSlicingMode = ReflectionProbeTimeSlicingMode.AllFacesAtOnce;
-                Probe.resolution = 128; Probe.size = new Vector3(600f, 200f, 600f); Probe.boxProjection = false; Probe.farClipPlane = 400f; Probe.hdr = true;
+                Probe.resolution = Level == 2 ? 256 : 128; Probe.size = new Vector3(600f, 200f, 600f); Probe.boxProjection = false; Probe.farClipPlane = 420f; Probe.hdr = true;
                 Probe.cullingMask = ~(1 << Player.PlayerController.Layer);
                 RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
             }
@@ -67,7 +67,16 @@ namespace Rise.World
             bool post = cinematic && Level > 0 && !DiagFlags.Has("nopost");
             var volume = GetComponent<Volume>(); if (volume != null) volume.enabled = post;
             var cam = UnityEngine.Camera.main;
-            if (cam != null) { var cd = cam.GetComponent<UniversalAdditionalCameraData>(); if (cd != null) { cd.renderPostProcessing = post; cd.antialiasing = Level == 2 ? AntialiasingMode.FastApproximateAntialiasing : AntialiasingMode.None; } }
+            if (cam != null)
+            {
+                var cd = cam.GetComponent<UniversalAdditionalCameraData>();
+                if (cd != null)
+                {
+                    cd.renderPostProcessing = post;
+                    cd.antialiasing = Level == 2 ? AntialiasingMode.SubpixelMorphologicalAntiAliasing : Level == 1 ? AntialiasingMode.FastApproximateAntialiasing : AntialiasingMode.None;
+                    if (Level == 2) cd.antialiasingQuality = AntialiasingQuality.Medium;
+                }
+            }
             QualitySettings.shadows = Level == 0 ? UnityEngine.ShadowQuality.Disable : UnityEngine.ShadowQuality.All;
         }
 

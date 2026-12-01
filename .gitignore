@@ -1,6 +1,8 @@
 # OS
 .DS_Store
+._*
 Thumbs.db
+/Library/
 
 # Dependencies / tooling
 node_modules/
