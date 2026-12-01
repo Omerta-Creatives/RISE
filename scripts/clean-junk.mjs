@@ -2,6 +2,7 @@
 // Cleans macOS AppleDouble (._*), .DS_Store, Thumbs.db, stale temp/log/archive folders,
 // duplicate root WebGL.zip, Python/Blender backup artifacts, and orphaned Unity .meta files.
 
+import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,11 +40,17 @@ function removePath(p, isDir = false) {
 }
 
 // 1. Remove known stale root/temp/log directories & duplicate root archive
+// Guard unity/Temp & unity/Logs if Unity Editor currently has the project open
+const editorOpen = existsSync(join(rootDir, 'unity', 'Temp', 'UnityLockfile'));
 const staleTargets = [
   { path: join(rootDir, 'Library'), isDir: true },        // stray root Library (actual Unity cache is unity/Library)
   { path: join(rootDir, '.nr-archive'), isDir: true },    // legacy Oct baseline snapshot
-  { path: join(rootDir, 'unity', 'Temp'), isDir: true },  // temporary compile/lock artifacts
-  { path: join(rootDir, 'unity', 'Logs'), isDir: true },  // old editor & build logs
+  ...(!editorOpen
+    ? [
+        { path: join(rootDir, 'unity', 'Temp'), isDir: true }, // temporary compile/lock artifacts
+        { path: join(rootDir, 'unity', 'Logs'), isDir: true }, // old editor & build logs
+      ]
+    : []),
 ];
 for (const t of staleTargets) {
   if (existsSync(t.path)) {
@@ -97,6 +104,35 @@ function sweepDir(dir) {
 }
 
 sweepDir(rootDir);
+
+// 2b. Fast native macOS dot_clean + AppleDouble (._* incl. com.apple.provenance) + .DS_Store purge
+// inside unity/Library (prevents Unity 6 C++ AssetDatabase stoull & Mono.Cecil crashes on ExFAT volumes)
+const unityLibDir = join(rootDir, 'unity', 'Library');
+if (process.platform === 'darwin') {
+  rmSync('/tmp/rise-unity-apfs', { recursive: true, force: true });
+  try {
+    execFileSync('/usr/sbin/dot_clean', ['-m', rootDir], { stdio: 'ignore' });
+  } catch {
+    // ignore transient dot_clean warnings on locked files
+  }
+  if (existsSync(unityLibDir)) {
+    try {
+      const out = execFileSync(
+        '/usr/bin/find',
+        [unityLibDir, '(', '-name', '._*', '-o', '-name', '.DS_Store', ')', '-print', '-exec', 'rm', '-f', '{}', '+'],
+        { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }
+      );
+      const libCleaned = out.split('\n').filter(Boolean).length;
+      if (libCleaned > 0) {
+        removedFiles += libCleaned;
+        reclaimedBytes += libCleaned * 4096;
+        console.log(`[clean] Purged ${libCleaned} AppleDouble/.DS_Store files inside unity/Library.`);
+      }
+    } catch (err) {
+      console.warn(`[clean] Warning sweeping unity/Library: ${err.message}`);
+    }
+  }
+}
 
 // 3. Sweep orphaned Unity .meta files under unity/Assets (where the target asset/folder was deleted)
 function sweepOrphanedMetas(dir) {

@@ -28,8 +28,9 @@ Builds/
 # OS
 .DS_Store
 ._*
-# Crash reports
+# Crash reports & transient test-runner player info
 sysinfo.txt
+Assets/Resources/PerformanceTestRun*.json*
 *.apk
 *.aab
 *.unitypackage

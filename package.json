@@ -21,6 +21,7 @@
     "build:windows": "node scripts/build-unity.mjs windows",
     "build:ios": "node scripts/build-unity.mjs ios",
     "build:android": "node scripts/build-unity.mjs android",
+    "build:players": "node scripts/build-unity.mjs players",
     "build:all": "node scripts/build-unity.mjs all",
     "build:manifest": "node scripts/deploy.mjs manifest",
     "verify:supabase": "node scripts/verify-supabase.mjs",

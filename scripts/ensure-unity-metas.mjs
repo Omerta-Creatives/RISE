@@ -91,11 +91,13 @@ function writeTextureMeta(pngPath) {
   const name = pngPath.split(/[\\/]/).pop() || '';
   const isNormal = name.includes('_normal');
   const isSky = name.startsWith('sky_');
-  const enableMip = isSky ? 0 : 1;
+  const isIcon = name.includes('_icon');
+  const enableMip = isSky || isIcon ? 0 : 1;
   const sRGB = isNormal ? 0 : 1;
   const texType = isNormal ? 1 : 0;
-  const aniso = isSky ? 1 : 8;
+  const aniso = isSky || isIcon ? 1 : 8;
   const maxSz = isSky ? 1024 : 512;
+  const alphaTrans = isIcon ? 1 : 0;
 
   writeFileSync(
     metaPath,
@@ -153,7 +155,7 @@ TextureImporter:
   spriteBorder: {x: 0, y: 0, z: 0, w: 0}
   spriteGenerateFallbackPhysicsShape: 1
   alphaUsage: 1
-  alphaIsTransparency: 0
+  alphaIsTransparency: ${alphaTrans}
   spriteTessellationMethod: 0
   spriteTessellationDetail: -1
   spriteGeometrySubdivision: -1

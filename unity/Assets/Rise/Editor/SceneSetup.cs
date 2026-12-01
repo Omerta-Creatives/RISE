@@ -104,6 +104,17 @@ namespace Rise.EditorTools
             return count;
         }
 
+        [MenuItem("RISE/Build All Local Players")]
+        public static void BuildAllLocalPlayers()
+        {
+            BuildMac();
+            BuildWebGL();
+            BuildWindows();
+            BuildiOS();
+            BuildAndroid();
+            ConfigurePlatformSettings(BuildTarget.StandaloneOSX);
+        }
+
         [MenuItem("RISE/Build macOS Player")]
         public static void BuildMac()
         {
@@ -205,6 +216,21 @@ namespace Rise.EditorTools
             }
         }
 
+        public static BuildResult LastBuildResult { get; private set; } = BuildResult.Unknown;
+
+        static void RunUnixTool(string bin, params string[] toolArgs)
+        {
+            if (!System.IO.File.Exists(bin)) return;
+            try
+            {
+                var psi = new System.Diagnostics.ProcessStartInfo(bin) { UseShellExecute = false, CreateNoWindow = true };
+                foreach (var a in toolArgs) psi.ArgumentList.Add(a);
+                using var proc = System.Diagnostics.Process.Start(psi);
+                proc?.WaitForExit(120000);
+            }
+            catch { }
+        }
+
         static void BuildPlayer(BuildTarget target, string output)
         {
             if (Application.platform != RuntimePlatform.WindowsEditor)
@@ -215,13 +241,55 @@ namespace Rise.EditorTools
             var group = BuildPipeline.GetBuildTargetGroup(target);
             if (!BuildPipeline.IsBuildTargetSupported(group, target))
             {
+                LastBuildResult = BuildResult.Unknown;
                 Debug.LogWarning($"RISE: {target} settings configured for '{output}', but the {target} playback engine module is not installed in this Unity Editor installation.");
                 return;
             }
-            var options = new BuildPlayerOptions { scenes = new[] { ScenePath }, locationPathName = output, target = target, options = BuildOptions.None };
+
+            // On macOS ExFAT external volumes (/Volumes/...), AppleDouble (._*) resource-fork files inside
+            // Library/PlayerDataCache get truncated to 0 bytes when Bee copies them directly onto ExFAT,
+            // failing the final CopyFiles size check. Stage the build onto APFS (/tmp) and ditto --norsrc back.
+            string fullOutput = System.IO.Path.GetFullPath(output);
+            bool stageOnApfs = Application.platform == RuntimePlatform.OSXEditor && fullOutput.StartsWith("/Volumes/");
+            string stageRoot = "/tmp/rise-unity-build-" + System.Diagnostics.Process.GetCurrentProcess().Id;
+            string buildLocation = output;
+
+            if (stageOnApfs)
+            {
+                RunUnixTool("/usr/sbin/dot_clean", "-m", "Library/PlayerDataCache", "Library/Bee");
+                if (System.IO.Directory.Exists(stageRoot))
+                    System.IO.Directory.Delete(stageRoot, true);
+                buildLocation = System.IO.Path.Combine(stageRoot, output);
+                var parentDir = System.IO.Path.GetDirectoryName(buildLocation);
+                if (!string.IsNullOrEmpty(parentDir))
+                    System.IO.Directory.CreateDirectory(parentDir);
+            }
+
+            var options = new BuildPlayerOptions { scenes = new[] { ScenePath }, locationPathName = buildLocation, target = target, options = BuildOptions.None };
             var report = BuildPipeline.BuildPlayer(options);
             var summary = report.summary;
-            Debug.Log($"RISE: {target} build {summary.result}, {summary.totalSize / (1024 * 1024)} MB, {summary.totalErrors} errors → {summary.outputPath}");
+            LastBuildResult = summary.result;
+
+            if (stageOnApfs && summary.result == BuildResult.Succeeded)
+            {
+                RunUnixTool("/usr/bin/find", stageRoot, "-name", "._*", "-delete");
+                bool isFileTarget = System.IO.Path.HasExtension(output) && !output.EndsWith(".app", System.StringComparison.OrdinalIgnoreCase);
+                string copySrc = isFileTarget ? System.IO.Path.GetDirectoryName(buildLocation) : buildLocation;
+                string copyDst = isFileTarget ? System.IO.Path.GetDirectoryName(fullOutput) : fullOutput;
+                if (System.IO.Directory.Exists(copyDst))
+                    System.IO.Directory.Delete(copyDst, true);
+                else if (System.IO.File.Exists(copyDst))
+                    System.IO.File.Delete(copyDst);
+                var outParent = System.IO.Path.GetDirectoryName(copyDst);
+                if (!string.IsNullOrEmpty(outParent))
+                    System.IO.Directory.CreateDirectory(outParent);
+                RunUnixTool("/usr/bin/ditto", "--norsrc", copySrc, copyDst);
+                if (System.IO.Directory.Exists(stageRoot))
+                    System.IO.Directory.Delete(stageRoot, true);
+            }
+
+            string reportedPath = stageOnApfs ? fullOutput : summary.outputPath;
+            Debug.Log($"RISE: {target} build {summary.result}, {summary.totalSize / (1024 * 1024)} MB, {summary.totalErrors} errors → {reportedPath}");
             if (Application.isBatchMode && summary.result != BuildResult.Succeeded) EditorApplication.Exit(1);
         }
 

@@ -86,10 +86,11 @@ function generateManifest() {
   const git = getGitInfo();
   const version = getVersion();
 
-  // IfBuilds/WebGL exists and WebGL.zip is missing or older, package it first
+  // If Builds/WebGL exists and neither WebGL.zip exists, package it first
   const webglIndex = join(buildsDir, 'WebGL', 'index.html');
   const rootWebglZip = join(rootDir, 'WebGL.zip');
-  if (existsSync(webglIndex) && !existsSync(rootWebglZip) && !dryRun) {
+  const buildsWebglZip = join(buildsDir, 'WebGL.zip');
+  if (existsSync(webglIndex) && !existsSync(rootWebglZip) && !existsSync(buildsWebglZip) && !dryRun) {
     execFileSync(process.execPath, [join(rootDir, 'scripts', 'package-webgl.mjs')], {
       cwd: rootDir,
       stdio: 'inherit',
@@ -101,14 +102,14 @@ function generateManifest() {
   const macZip = join(buildsDir, 'Rise-macOS.zip');
   if (existsSync(macApp) && !existsSync(macZip) && !dryRun) {
     console.log('[deploy] Packaging Rise-macOS.zip from Rise.app...');
-    execFileSync('zip', ['-r', '-q', '-y', macZip, 'Rise.app', '-x', '*.DS_Store'], {
+    execFileSync('zip', ['-r', '-q', '-y', macZip, 'Rise.app', '-x', '*.DS_Store', '-x', '*/._*', '-x', '._*'], {
       cwd: buildsDir,
       stdio: 'inherit',
     });
   }
 
   const candidateArtifacts = [
-    { id: 'webgl-zip', platform: 'WebGL', channel: 'html5', path: join(rootDir, 'WebGL.zip'), type: 'file' },
+    { id: 'webgl-zip', platform: 'WebGL', channel: 'html5', path: existsSync(buildsWebglZip) ? buildsWebglZip : rootWebglZip, type: 'file' },
     { id: 'webgl-dir', platform: 'WebGL', channel: 'html5', path: join(buildsDir, 'WebGL'), type: 'dir' },
     { id: 'macos-zip', platform: 'macOS', channel: 'osx', path: join(buildsDir, 'Rise-macOS.zip'), type: 'file' },
     { id: 'macos-app', platform: 'macOS', channel: 'osx', path: join(buildsDir, 'Rise.app'), type: 'dir' },
@@ -183,7 +184,7 @@ function deployItch() {
   const butlerBin = findButlerBinary();
 
   const pushes = [
-    { channel: 'html5', path: join(rootDir, 'WebGL.zip') },
+    { channel: 'html5', path: existsSync(join(buildsDir, 'WebGL.zip')) ? join(buildsDir, 'WebGL.zip') : join(rootDir, 'WebGL.zip') },
     { channel: 'osx', path: existsSync(join(buildsDir, 'Rise-macOS.zip')) ? join(buildsDir, 'Rise-macOS.zip') : join(buildsDir, 'Rise.app') },
     { channel: 'win64', path: existsSync(join(buildsDir, 'Rise-Windows.zip')) ? join(buildsDir, 'Rise-Windows.zip') : join(buildsDir, 'Windows') },
     { channel: 'android', path: join(buildsDir, 'Android', 'Rise.apk') },

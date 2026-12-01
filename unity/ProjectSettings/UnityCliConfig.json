@@ -1,0 +1,12 @@
+{
+  "build": {
+    "target": "StandaloneOSX",
+    "outputPath": "Builds/Rise.app",
+    "timeout": 1800
+  },
+  "test": {
+    "mode": "editmode",
+    "reportFormat": "nunit",
+    "timeout": 600
+  }
+}

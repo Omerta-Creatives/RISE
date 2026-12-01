@@ -171,6 +171,11 @@ PlayerSettings:
   androidMinAspectRatio: 1
   applicationIdentifier:
     Android: com.risestudios.rise
+    GameCoreScarlett: com.risestudios.rise
+    GameCoreXboxOne: com.risestudios.rise
+    Nintendo Switch: com.risestudios.rise
+    PS4: com.risestudios.rise
+    PS5: com.risestudios.rise
     Standalone: com.risestudios.rise
     WebGL: com.risestudios.rise
     iPhone: com.risestudios.rise
@@ -301,7 +306,14 @@ PlayerSettings:
   AndroidAppBundleSizeToValidate: 200
   AndroidReportGooglePlayAppDependencies: 1
   androidSymbolsSizeThreshold: 800
-  m_BuildTargetIcons: []
+  m_BuildTargetIcons:
+  - m_BuildTarget: 
+    m_Icons:
+    - serializedVersion: 2
+      m_Icon: {fileID: 2800000, guid: c974b8304f74e059d55afcceca8b38d8, type: 3}
+      m_Width: 0
+      m_Height: 0
+      m_Kind: 0
   m_BuildTargetPlatformIcons: []
   m_BuildTargetBatching: []
   m_BuildTargetShaderSettings: []
@@ -697,7 +709,7 @@ PlayerSettings:
   cloudProjectId: 53a65ca2-484c-4daa-bcbf-081e66718a89
   framebufferDepthMemorylessMode: 0
   qualitySettingsNames: []
-  projectName: Rise
+  projectName: unity
   organizationId: demolablaze
   cloudEnabled: 1
   legacyClampBlendShapeWeights: 0
