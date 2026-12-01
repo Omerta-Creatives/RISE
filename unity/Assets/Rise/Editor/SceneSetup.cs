@@ -65,8 +65,34 @@ namespace Rise.EditorTools
                     EditorUserBuildSettings.SetPlatformSettings("Standalone", "OSXUniversal", "Architecture", "x64ARM64");
                     break;
                 case BuildTarget.WebGL:
+                    var webTarget = UnityEditor.Build.NamedBuildTarget.WebGL;
+                    PlayerSettings.SetIl2CppCodeGeneration(webTarget, UnityEditor.Build.Il2CppCodeGeneration.OptimizeSize);
+                    PlayerSettings.SetManagedStrippingLevel(webTarget, ManagedStrippingLevel.High);
+                    PlayerSettings.stripEngineCode = true;
+                    PlayerSettings.stripUnusedMeshComponents = true;
+                    PlayerSettings.WebGL.dataCaching = true;
                     PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Gzip;
                     PlayerSettings.WebGL.decompressionFallback = true;
+                    PlayerSettings.WebGL.exceptionSupport = WebGLExceptionSupport.ExplicitlyThrownExceptionsOnly;
+                    PlayerSettings.WebGL.debugSymbolMode = WebGLDebugSymbolMode.Off;
+                    PlayerSettings.WebGL.wasm2023 = true;
+                    PlayerSettings.WebGL.initialMemorySize = 128;
+                    PlayerSettings.WebGL.memoryGrowthMode = WebGLMemoryGrowthMode.Geometric;
+                    var graphics = AssetDatabase.LoadAssetAtPath<Object>("ProjectSettings/GraphicsSettings.asset");
+                    if (graphics != null)
+                    {
+                        var gso = new SerializedObject(graphics);
+                        var brgProp = gso.FindProperty("m_BrgStripping");
+                        if (brgProp != null && brgProp.intValue != (int)UnityEditor.Rendering.BatchRendererGroupStrippingMode.StripAll)
+                        {
+                            brgProp.intValue = (int)UnityEditor.Rendering.BatchRendererGroupStrippingMode.StripAll;
+                            gso.ApplyModifiedPropertiesWithoutUndo();
+                        }
+                    }
+                    var webUserSettings = System.Type.GetType("UnityEditor.WebGL.UserBuildSettings, UnityEditor.WebGL.Extensions");
+                    var codeOptProp = webUserSettings?.GetProperty("codeOptimization", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+                    if (codeOptProp != null)
+                        codeOptProp.SetValue(null, System.Enum.Parse(codeOptProp.PropertyType, "DiskSizeLTO"));
                     break;
                 case BuildTarget.iOS:
                     PlayerSettings.iOS.targetOSVersionString = "15.0";
