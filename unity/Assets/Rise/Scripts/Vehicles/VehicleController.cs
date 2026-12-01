@@ -40,8 +40,18 @@ namespace Rise.Vehicles
         public int EffectiveNosStage => Mathf.Max(IsPremiumRacing ? 1 : 0, NosStage);
 
         Rigidbody rb;
-        float yaw, doorAnimT;
-        Transform occRoot, driverOcc, passengersOcc, doorPivot;
+        float yaw, doorAnimT, prevSpeed, suspPitch, suspRoll, driftSlipDeg, roadPhase;
+        Transform occRoot, driverOcc, passengersOcc, doorPivot, modelRoot;
+        Vector3 modelBasePos;
+        Quaternion modelBaseRot = Quaternion.identity;
+        Light headlightSpot;
+        Material brakeMat;
+        ParticleSystem tyreFx;
+
+        public float SteerAngle01 { get; private set; }
+        public float LateralG { get; private set; }
+        public bool IsBraking { get; private set; }
+        public bool IsDrifting { get; private set; }
 
         public bool HasDriver => driverOcc != null && driverOcc.gameObject.activeSelf && driverOcc.childCount > 0;
         public int PassengerCount => passengersOcc != null && passengersOcc.gameObject.activeSelf ? passengersOcc.childCount : 0;
@@ -58,6 +68,12 @@ namespace Rise.Vehicles
             rb.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
             rb.linearDamping = 0.2f;
             rb.isKinematic = true;          // parked until someone drives it
+            modelRoot = transform.Find("Model");
+            if (modelRoot != null)
+            {
+                modelBasePos = modelRoot.localPosition;
+                modelBaseRot = modelRoot.localRotation;
+            }
             occRoot = transform.Find("Occupants");
             doorPivot = transform.Find("DoorPivot");
             if (occRoot != null)
@@ -99,25 +115,152 @@ namespace Rise.Vehicles
         {
             Driven = driven;
             rb.isKinematic = !driven;
-            if (!driven) Speed = 0f;
+            if (!driven)
+            {
+                Speed = 0f; prevSpeed = 0f; IsBraking = false; IsDrifting = false; LateralG = 0f; SteerAngle01 = 0f;
+                if (headlightSpot != null) headlightSpot.enabled = false;
+                if (brakeMat != null) brakeMat.SetColor("_EmissionColor", new Color(0.55f, 0.06f, 0.06f));
+                if (tyreFx != null && tyreFx.isPlaying) tyreFx.Stop();
+            }
+            else
+            {
+                EnsureDrivenRig();
+            }
             yaw = transform.eulerAngles.y;
             SetOccupants(driven, false);
             TriggerDoorSwing();
         }
 
+        void EnsureDrivenRig()
+        {
+            if (headlightSpot != null || Class == null) return;
+            var info = GetComponent<VehicleModelInfo>();
+            float wid = info != null && info.Width > 0.2f ? info.Width : Class.wid;
+            float h = info != null && info.Height > 0.2f ? info.Height : 1.45f;
+            float len = info != null && info.Length > 0.2f ? info.Length : Class.len;
+
+            // Forward headlight beam for night / dusk / rain driving
+            var hlGo = new GameObject("HeadlightBeam");
+            hlGo.transform.SetParent(transform, false);
+            hlGo.transform.localPosition = new Vector3(0f, Mathf.Clamp(h * 0.46f, 0.52f, 0.95f), len * 0.50f);
+            hlGo.transform.localRotation = Quaternion.Euler(7.5f, 0f, 0f);
+            headlightSpot = hlGo.AddComponent<Light>();
+            headlightSpot.type = LightType.Spot;
+            headlightSpot.range = 36f;
+            headlightSpot.spotAngle = 64f;
+            headlightSpot.innerSpotAngle = 32f;
+            headlightSpot.color = new Color(1.0f, 0.95f, 0.84f);
+            headlightSpot.intensity = 2.8f;
+            headlightSpot.shadows = LightShadows.None;
+            headlightSpot.enabled = false;
+
+            // Dynamic HDR brake lamps on rear tail panel
+            if (Class.id != "okada" && Class.id != "motorcycle")
+            {
+                brakeMat = new Material(ShaderLib.Lit) { name = "DynamicBrakeLamp", color = new Color(0.95f, 0.12f, 0.12f) };
+                if (brakeMat.HasProperty("_BaseColor")) brakeMat.SetColor("_BaseColor", new Color(0.95f, 0.12f, 0.12f));
+                brakeMat.SetFloat("_Smoothness", 0.90f);
+                brakeMat.EnableKeyword("_EMISSION");
+                brakeMat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
+                brakeMat.SetColor("_EmissionColor", new Color(0.55f, 0.06f, 0.06f));
+                float lampY = Mathf.Clamp(h * 0.44f, 0.50f, 0.90f);
+                foreach (float sx in new[] { -1f, 1f })
+                    CreateModPart(transform, sx < 0f ? "BrakeLampL" : "BrakeLampR", PrimitiveType.Cube, new Vector3(sx * wid * 0.34f, lampY, -len * 0.492f), new Vector3(wid * 0.15f, 0.10f, 0.03f), brakeMat);
+            }
+
+            // Rear-axle tyre smoke (burnout / handbrake drift) & wet rain spray particle emitter
+            var fxGo = new GameObject("TyreVfx");
+            fxGo.transform.SetParent(transform, false);
+            fxGo.transform.localPosition = new Vector3(0f, 0.14f, -len * 0.34f);
+            tyreFx = fxGo.AddComponent<ParticleSystem>();
+            var main = tyreFx.main;
+            main.loop = true;
+            main.playOnAwake = false;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.35f, 0.65f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.6f, 1.8f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.28f, 0.62f);
+            main.maxParticles = 90;
+            main.startColor = new Color(0.86f, 0.88f, 0.90f, 0.32f);
+            var emission = tyreFx.emission;
+            emission.rateOverTime = 36f;
+            var shape = tyreFx.shape;
+            shape.shapeType = ParticleSystemShapeType.Box;
+            shape.scale = new Vector3(wid * 0.78f, 0.08f, 0.25f);
+            var pr = fxGo.GetComponent<ParticleSystemRenderer>();
+            var pShader = ShaderLib.ParticlesUnlit ?? ShaderLib.Unlit;
+            pr.sharedMaterial = new Material(pShader) { color = new Color(0.86f, 0.88f, 0.90f, 0.30f) };
+            pr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            tyreFx.Stop();
+        }
+
         void Update()
         {
-            if (doorPivot == null) return;
-            if (doorAnimT > 0f)
+            float dt = Time.deltaTime;
+            if (doorPivot != null)
             {
-                doorAnimT = Mathf.Max(0f, doorAnimT - Time.deltaTime);
-                float phase = 1f - (doorAnimT / 0.85f);
-                float open = Mathf.Sin(phase * Mathf.PI);
-                doorPivot.localRotation = Quaternion.Euler(0f, -open * 54f, 0f);
+                if (doorAnimT > 0f)
+                {
+                    doorAnimT = Mathf.Max(0f, doorAnimT - dt);
+                    float phase = 1f - (doorAnimT / 0.85f);
+                    float open = Mathf.Sin(phase * Mathf.PI);
+                    doorPivot.localRotation = Quaternion.Euler(0f, -open * 54f, 0f);
+                }
+                else if (doorPivot.localRotation != Quaternion.identity)
+                {
+                    doorPivot.localRotation = Quaternion.identity;
+                }
             }
-            else if (doorPivot.localRotation != Quaternion.identity)
+
+            if (modelRoot != null && dt > 0.0001f)
             {
-                doorPivot.localRotation = Quaternion.identity;
+                if (!Driven)
+                {
+                    suspPitch = Mathf.Lerp(suspPitch, 0f, 1f - Mathf.Exp(-10f * dt));
+                    suspRoll = Mathf.Lerp(suspRoll, 0f, 1f - Mathf.Exp(-10f * dt));
+                    driftSlipDeg = Mathf.Lerp(driftSlipDeg, 0f, 1f - Mathf.Exp(-10f * dt));
+                    modelRoot.localPosition = Vector3.Lerp(modelRoot.localPosition, modelBasePos, 1f - Mathf.Exp(-10f * dt));
+                    modelRoot.localRotation = Quaternion.Euler(suspPitch, driftSlipDeg, suspRoll) * modelBaseRot;
+                }
+                else
+                {
+                    float stiffness = 1f / (1f + SuspensionStage * 0.22f);
+                    roadPhase += Mathf.Abs(Speed) * dt * 2.6f;
+                    float bump = Mathf.Abs(Speed) > 1.5f ? Mathf.Sin(roadPhase) * 0.0055f * Mathf.Clamp01(Mathf.Abs(Speed) / 18f) * stiffness : 0f;
+                    modelRoot.localPosition = modelBasePos + Vector3.up * bump;
+                    modelRoot.localRotation = Quaternion.Euler(suspPitch, driftSlipDeg, suspRoll) * modelBaseRot;
+                }
+            }
+
+            if (Driven)
+            {
+                if (headlightSpot != null)
+                {
+                    bool lowLight = RenderSettings.ambientSkyColor.maxColorComponent < 0.46f || Wet < 0.9f;
+                    headlightSpot.enabled = lowLight && Condition > 1f;
+                }
+                if (brakeMat != null)
+                {
+                    Color em = IsBraking ? new Color(1.0f, 0.12f, 0.10f) * 3.4f : new Color(0.65f, 0.07f, 0.07f);
+                    brakeMat.SetColor("_EmissionColor", em);
+                }
+                if (tyreFx != null)
+                {
+                    bool wetSpray = Wet < 0.85f && Mathf.Abs(Speed) > 10f;
+                    bool smoke = IsDrifting || (IsBraking && Mathf.Abs(Speed) > 14f);
+                    if (smoke || wetSpray)
+                    {
+                        var main = tyreFx.main;
+                        main.startColor = wetSpray && !smoke
+                            ? new Color(0.76f, 0.84f, 0.92f, 0.22f)
+                            : new Color(0.88f, 0.88f, 0.90f, 0.34f);
+                        if (!tyreFx.isPlaying) tyreFx.Play();
+                    }
+                    else if (tyreFx.isPlaying)
+                    {
+                        tyreFx.Stop();
+                    }
+                }
             }
         }
 
@@ -134,7 +277,16 @@ namespace Rise.Vehicles
             float baseMax = (boost && HasNos) ? Class.boost * turboBoostMult : Class.max * (1f + TurboStage * 0.06f);
             float maxF = hasFuel ? baseMax * engineMult * (Condition < 30f ? 0.5f : 1f) * Wet : 0f;
 
-            if (handbrake) Speed = Mathf.MoveTowards(Speed, 0f, 45f * brakeMult * dt);
+            prevSpeed = Speed;
+            bool slidingTurn = handbrake && Mathf.Abs(Speed) > 6.5f && Mathf.Abs(steer) > 0.18f;
+            IsDrifting = slidingTurn;
+            IsBraking = handbrake || (brake > 0.08f && Speed > 0.4f);
+
+            if (handbrake)
+            {
+                float hbDecel = slidingTurn ? 18f : 45f;
+                Speed = Mathf.MoveTowards(Speed, 0f, hbDecel * brakeMult * dt);
+            }
             else if (!hasFuel)
             {
                 // Out of fuel: engine stalls — cannot accelerate forward or reverse; coast or brake to a stop.
@@ -145,10 +297,38 @@ namespace Rise.Vehicles
             else if (brake > 0.05f) Speed = Speed > 0.5f ? Mathf.Max(0f, Speed - 28f * Wet * brakeMult * brake * dt) : Mathf.Max(-7f, Speed - 10f * brake * dt);
             else Speed = Mathf.MoveTowards(Speed, 0f, 6f * dt);
 
-            if (Mathf.Abs(Speed) > 0.3f)
-                yaw += steer * 2.3f * gripMult * Wet * Mathf.Rad2Deg * (0.6f + 0.4f * Condition / 100f) * Mathf.Min(1f, Mathf.Abs(Speed) / 9f) * dt * Mathf.Sign(Speed);
+            float steerRate = Mathf.Abs(steer) > Mathf.Abs(SteerAngle01) ? 9.5f : 13.5f;
+            SteerAngle01 = Mathf.MoveTowards(SteerAngle01, Mathf.Clamp(steer, -1f, 1f), steerRate * dt);
 
-            if (Wheels != null) foreach (var w in Wheels) VehicleBodies.Spin(w, Speed * dt * 120f);
+            float yawRateDeg = 0f;
+            if (Mathf.Abs(Speed) > 0.3f)
+            {
+                float speedAuthority = Mathf.Min(1f, Mathf.Abs(Speed) / 9f) * Mathf.Lerp(1f, 0.76f, Mathf.Clamp01(Mathf.Abs(Speed) / 42f));
+                float driftTurnBoost = slidingTurn ? 1.38f : 1f;
+                yawRateDeg = SteerAngle01 * 2.3f * gripMult * driftTurnBoost * Wet * Mathf.Rad2Deg * (0.6f + 0.4f * Condition / 100f) * speedAuthority * Mathf.Sign(Speed);
+                yaw += yawRateDeg * dt;
+            }
+
+            // Compute suspension pitch (squat/dive), cornering roll, and visual drift slip angle
+            if (dt > 0.0001f)
+            {
+                float longAccel = Mathf.Clamp((Speed - prevSpeed) / dt, -32f, 22f);
+                float stiffness = 1f / (1f + SuspensionStage * 0.22f);
+                float targetPitch = Mathf.Clamp(-longAccel * 0.11f * stiffness, -2.4f, 3.1f);
+                LateralG = Mathf.Clamp((Speed * (yawRateDeg * Mathf.Deg2Rad)) / 9.81f, -1.8f, 1.8f);
+                float targetRoll = Mathf.Clamp(LateralG * 2.6f * stiffness, -3.8f, 3.8f);
+                float targetSlip = slidingTurn ? -SteerAngle01 * 10.5f * Mathf.Sign(Speed) : 0f;
+
+                suspPitch = Mathf.Lerp(suspPitch, targetPitch, 1f - Mathf.Exp(-10f * dt));
+                suspRoll = Mathf.Lerp(suspRoll, targetRoll, 1f - Mathf.Exp(-9f * dt));
+                driftSlipDeg = Mathf.Lerp(driftSlipDeg, targetSlip, 1f - Mathf.Exp(-8f * dt));
+            }
+
+            if (Wheels != null)
+            {
+                for (int i = 0; i < Wheels.Length; i++)
+                    if (Wheels[i] != null) VehicleBodies.Spin(Wheels[i], Speed * dt * 120f);
+            }
         }
 
         void FixedUpdate()

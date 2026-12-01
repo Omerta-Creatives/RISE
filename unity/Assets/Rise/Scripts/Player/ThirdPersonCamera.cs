@@ -20,6 +20,7 @@ namespace Rise.Player
         Transform driving;
         Vector3 posVelocity, lookPoint;
         float currentDistance, lastLookInput, smoothTime = 0.07f, targetDistance, targetHeight;
+        float landOffset, landVel, cornerRoll, cornerLookShift;
         bool lookPointReady;
 
         void Awake()
@@ -34,6 +35,11 @@ namespace Rise.Player
         public void AddShake(float amount)
         {
             Trauma = Mathf.Clamp01(Trauma + Mathf.Max(0f, amount));
+        }
+
+        public void OnLand(float intensity01)
+        {
+            landVel -= Mathf.Lerp(0.9f, 2.2f, Mathf.Clamp01(intensity01));
         }
 
         public void SetIndoor(bool indoor)
@@ -108,7 +114,18 @@ namespace Rise.Player
             Distance = Mathf.Lerp(Distance, targetDistance, 1f - Mathf.Exp(-3f * dt));
             Height = Mathf.Lerp(Height, targetHeight, 1f - Mathf.Exp(-3f * dt));
 
-            var pivot = Target.position + Vector3.up * Height;
+            // Damped spring for jump touchdown impulse + subtle sprint stride cadence
+            landVel += (-42f * landOffset - 11f * landVel) * dt;
+            landOffset = Mathf.Clamp(landOffset + landVel * dt, -0.22f, 0.12f);
+            float bob = driving == null && Player != null ? Player.StrideBob : 0f;
+
+            // Subtle cornering apex look-shift & horizon bank when driving fast
+            float targetShift = vehicle != null ? Mathf.Clamp(vehicle.SteerAngle01 * (vehicle.Kmh / 85f) * 0.55f, -0.65f, 0.65f) : 0f;
+            float targetRoll = vehicle != null ? Mathf.Clamp(-vehicle.LateralG * 1.15f, -1.8f, 1.8f) : 0f;
+            cornerLookShift = Mathf.Lerp(cornerLookShift, targetShift, 1f - Mathf.Exp(-6f * dt));
+            cornerRoll = Mathf.Lerp(cornerRoll, targetRoll, 1f - Mathf.Exp(-7f * dt));
+
+            var pivot = Target.position + Vector3.up * (Height + landOffset + bob) + (driving != null ? driving.right * cornerLookShift : Vector3.zero);
             var rot = Quaternion.Euler(Pitch, Yaw, 0f);
             var back = rot * Vector3.back;
 
@@ -124,7 +141,7 @@ namespace Rise.Player
 
             if (!lookPointReady) { lookPoint = pivot; lookPointReady = true; }
             lookPoint = Vector3.Lerp(lookPoint, pivot, 1f - Mathf.Exp(-12f * dt));
-            var baseRot = Quaternion.LookRotation(lookPoint - transform.position, Vector3.up);
+            var baseRot = Quaternion.LookRotation(lookPoint - transform.position, Vector3.up) * Quaternion.Euler(0f, 0f, cornerRoll);
 
             if (Trauma > 0.001f)
             {
@@ -147,6 +164,7 @@ namespace Rise.Player
                 float speed01 = vehicle != null ? Mathf.Clamp01(vehicle.Kmh / 110f) : (Player != null && Player.IsRunning ? Player.Speed01 : 0f);
                 float targetFov = nosBoost ? NosFov : Mathf.Lerp(BaseFov, SprintFov, speed01);
                 cam.fieldOfView = Mathf.Lerp(cam.fieldOfView, targetFov, 1f - Mathf.Exp(-4.5f * dt));
+                World.PostFx.SetSpeedEffects(vehicle != null ? speed01 : 0f, nosBoost);
             }
         }
     }

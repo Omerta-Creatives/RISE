@@ -871,6 +871,8 @@ namespace Rise
                     Action = () => StartActionOp(curOp.Id)
                 });
             }
+            if (!InInterior)
+                m.Options.Add(new MenuOption { Label = $"Step inside {p.shortName} Tactical Ops Room", Action = () => EnterInterior(p.name, "police", () => OpenBarracksMenu(p)) });
             m.Options.Add(new MenuOption { Label = "Dismiss", Action = null });
             OpenMenu(m);
         }

@@ -110,7 +110,9 @@ namespace Rise.Player
         }
 
         public string AnimState { get; private set; } = "idle";
-        float jumpAnimT, vehicleAnimT, lastYaw;
+        public float StrideBob { get; private set; }
+        float jumpAnimT, vehicleAnimT, lastYaw, turnBankDeg, fwdLeanDeg, landDip, strideDist;
+        bool wasGrounded = true;
         string vehicleAnimState = "";
 
         public bool HasExtendedClips => rig != null && rig.HasClip("jump") && rig.HasClip("turn") && rig.HasClip("enter_vehicle") && rig.HasClip("exit_vehicle") && rig.HasClip("attack");
@@ -192,11 +194,14 @@ namespace Rise.Player
                 var look = Quaternion.LookRotation(dir.normalized, Vector3.up);
                 transform.rotation = Quaternion.RotateTowards(transform.rotation, look, TurnSpeed * Time.deltaTime);
             }
-            float yawDelta = Mathf.Abs(Mathf.DeltaAngle(lastYaw, transform.eulerAngles.y));
+            float signedDelta = Mathf.DeltaAngle(lastYaw, transform.eulerAngles.y);
+            float yawDelta = Mathf.Abs(signedDelta);
             lastYaw = transform.eulerAngles.y;
-            float turnRate = Time.deltaTime > 0.0001f ? yawDelta / Time.deltaTime : 0f;
+            float signedTurnRate = Time.deltaTime > 0.0001f ? signedDelta / Time.deltaTime : 0f;
+            float turnRate = Mathf.Abs(signedTurnRate);
             var horizontal = (dir.sqrMagnitude > 0.001f ? dir.normalized : transform.forward) * speed;
 
+            float preMoveVelY = velocity.y;
             if (cc.isGrounded)
             {
                 if (velocity.y < 0f) velocity.y = -2f;
@@ -216,6 +221,32 @@ namespace Rise.Player
                 combatLunge = transform.forward * (1.75f * Mathf.Sin(swing01 * Mathf.PI));
             }
             cc.Move((horizontal + combatLunge + Vector3.up * velocity.y) * Time.deltaTime);
+            if (!wasGrounded && cc.isGrounded && preMoveVelY < -4.5f && !Swimming)
+            {
+                float impact01 = Mathf.Clamp01((-preMoveVelY - 4.5f) / 12f);
+                landDip = Mathf.Max(landDip, 0.06f + impact01 * 0.10f);
+                ThirdPersonCamera.I?.OnLand(impact01);
+                UI.SoundSystem.I?.PlayLand(0.35f + impact01 * 0.35f);
+            }
+            wasGrounded = cc.isGrounded;
+            landDip = Mathf.MoveTowards(landDip, 0f, 0.55f * Time.deltaTime);
+
+            // Tactile footstep cadence & camera stride bob
+            if (cc.isGrounded && speed > 0.65f && !Swimming)
+            {
+                float stepLen = IsRunning ? 1.52f : 1.08f;
+                strideDist += speed * Time.deltaTime;
+                StrideBob = Mathf.Sin((strideDist / stepLen) * Mathf.PI) * (IsRunning ? 0.026f : 0.012f) * Speed01;
+                if (strideDist >= stepLen)
+                {
+                    strideDist -= stepLen;
+                    UI.SoundSystem.I?.PlayFootstep(IsRunning);
+                }
+            }
+            else
+            {
+                StrideBob = Mathf.Lerp(StrideBob, 0f, 1f - Mathf.Exp(-10f * Time.deltaTime));
+            }
             if (MinFloorY.HasValue && transform.position.y < MinFloorY.Value)
             {
                 bool en = cc.enabled; cc.enabled = false;
@@ -252,11 +283,17 @@ namespace Rise.Player
             {
                 var rt = rig.Root.transform;
                 var lp = rt.localPosition;
-                float targetY = Swimming ? -0.95f : 0f;
+                float targetY = Swimming ? -0.95f : -landDip;
                 float targetZ = (!Swimming && swingT > 0f && !IsEquippedGun) ? Mathf.Sin(swing01 * Mathf.PI) * 0.16f : 0f;
-                lp.y = Mathf.Lerp(lp.y, targetY, 1f - Mathf.Exp(-6f * Time.deltaTime));
+                lp.y = Mathf.Lerp(lp.y, targetY, 1f - Mathf.Exp(-12f * Time.deltaTime));
                 lp.z = Mathf.Lerp(lp.z, targetZ, 1f - Mathf.Exp(-14f * Time.deltaTime));
                 rt.localPosition = lp;
+
+                float targetBank = (!Swimming && speed > 2.2f) ? Mathf.Clamp(-signedTurnRate * 0.032f * Speed01, -7.5f, 7.5f) : 0f;
+                float targetFwdLean = (!Swimming && IsRunning) ? 4.2f * Speed01 : 0f;
+                turnBankDeg = Mathf.Lerp(turnBankDeg, targetBank, 1f - Mathf.Exp(-10f * Time.deltaTime));
+                fwdLeanDeg = Mathf.Lerp(fwdLeanDeg, targetFwdLean, 1f - Mathf.Exp(-8f * Time.deltaTime));
+                rt.localRotation = Quaternion.Euler(fwdLeanDeg, 0f, turnBankDeg);
             }
             if (Swimming) AnimState = speed < 0.3f ? "idle" : "walk";
             float clipSpd = Swimming ? 0.6f

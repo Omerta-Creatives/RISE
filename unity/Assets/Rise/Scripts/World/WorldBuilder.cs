@@ -16,9 +16,10 @@ namespace Rise.World
         public Transform Root { get; private set; }
         public Transform GlbRoot { get; private set; }
         public Material LampHead { get; private set; }
+        public Material WaterMat { get; private set; }
         public int ObjectCount { get; private set; }
         public int GlbModelCount { get; private set; }
-        int glbHouseBudget;
+        int glbHouseBudget, glbLampBudget, glbTowerBudget, glbPropBudget;
 
         readonly Dictionary<string, Material> materials = new Dictionary<string, Material>();
         readonly List<Vector2> placedPlots = new List<Vector2>();
@@ -40,7 +41,11 @@ namespace Rise.World
             Data = data;
             placedPlots.Clear();
             GlbModelCount = 0;
+            bool lightPlatform = GameBootstrap.Mobile || Application.platform == RuntimePlatform.WebGLPlayer;
             glbHouseBudget = GameBootstrap.Mobile ? 28 : 110;
+            glbLampBudget = lightPlatform ? 48 : 220;
+            glbTowerBudget = lightPlatform ? 16 : 52;
+            glbPropBudget = lightPlatform ? 24 : 95;
             if (GameBootstrap.Mobile)
             {
                 MaxHouses = Mathf.Min(MaxHouses, Application.isEditor ? 2200 : 580);
@@ -117,25 +122,31 @@ namespace Rise.World
             if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", col);
             if (key == "asphalt" || key == "asphalt-hi")
             {
-                smoothness = Mathf.Max(smoothness, 0.34f);
+                smoothness = Mathf.Max(smoothness, 0.32f);
+                var tiling = new Vector2(8f, 8f);
                 m.mainTexture = ShaderLib.AsphaltTex;
-                if (m.HasProperty("_BaseMap")) { m.SetTexture("_BaseMap", ShaderLib.AsphaltTex); m.SetTextureScale("_BaseMap", new Vector2(8f, 8f)); }
+                if (m.HasProperty("_BaseMap")) { m.SetTexture("_BaseMap", ShaderLib.AsphaltTex); m.SetTextureScale("_BaseMap", tiling); }
+                ShaderLib.ApplyNormalMap(m, ShaderLib.AsphaltNormalTex, tiling, 1.05f);
             }
-            else if (key == "pavement" || key == "concrete")
+            else if (key == "pavement" || key == "concrete" || key == "deck")
             {
-                smoothness = Mathf.Max(smoothness, 0.24f);
+                smoothness = Mathf.Max(smoothness, 0.26f);
+                var tiling = new Vector2(6f, 6f);
                 m.mainTexture = ShaderLib.PavementTex;
-                if (m.HasProperty("_BaseMap")) { m.SetTexture("_BaseMap", ShaderLib.PavementTex); m.SetTextureScale("_BaseMap", new Vector2(6f, 6f)); }
+                if (m.HasProperty("_BaseMap")) { m.SetTexture("_BaseMap", ShaderLib.PavementTex); m.SetTextureScale("_BaseMap", tiling); }
+                ShaderLib.ApplyNormalMap(m, ShaderLib.PavementNormalTex, tiling, 0.95f);
             }
             else if (key == "glass")
             {
-                smoothness = Mathf.Max(smoothness, 0.92f);
-                if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", 0.35f);
+                smoothness = Mathf.Max(smoothness, 0.94f);
+                if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", 0.45f);
             }
-            else if (key.StartsWith("#") && smoothness <= 0.2f)
+            else if ((key.StartsWith("#") || key.StartsWith("house-") || key.StartsWith("lm-") || key.StartsWith("pr-") || key == "fence") && smoothness <= 0.25f)
             {
+                var tiling = new Vector2(3f, 3f);
                 m.mainTexture = ShaderLib.BrickTex;
-                if (m.HasProperty("_BaseMap")) { m.SetTexture("_BaseMap", ShaderLib.BrickTex); m.SetTextureScale("_BaseMap", new Vector2(3f, 3f)); }
+                if (m.HasProperty("_BaseMap")) { m.SetTexture("_BaseMap", ShaderLib.BrickTex); m.SetTextureScale("_BaseMap", tiling); }
+                ShaderLib.ApplyNormalMap(m, ShaderLib.BrickNormalTex, tiling, 0.82f);
             }
             m.SetFloat("_Smoothness", smoothness);
             if (emissive) { m.EnableKeyword("_EMISSION"); m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive; m.SetColor("_EmissionColor", Color.black); }
@@ -226,12 +237,33 @@ namespace Rise.World
         {
             var m = Data.meta;
             float w = m.maxX - m.minX + 400f, d = m.maxZ - m.minZ + 400f;
-            Box("Ground", WorldData.W((m.minX + m.maxX) * 0.5f, -0.5f, (m.minZ + m.maxZ) * 0.5f), new Vector3(w, 1f, d), Mat(Earth));
+            var groundMat = Mat("ground-earth", Earth, 0.14f);
+            var tiling = new Vector2(Mathf.Max(20f, w / 22f), Mathf.Max(20f, d / 22f));
+            if (ShaderLib.EarthTex != null)
+            {
+                groundMat.mainTexture = ShaderLib.EarthTex;
+                if (groundMat.HasProperty("_BaseMap")) { groundMat.SetTexture("_BaseMap", ShaderLib.EarthTex); groundMat.SetTextureScale("_BaseMap", tiling); }
+            }
+            ShaderLib.ApplyNormalMap(groundMat, ShaderLib.EarthNormalTex, tiling, 0.90f);
+            Box("Ground", WorldData.W((m.minX + m.maxX) * 0.5f, -0.5f, (m.minZ + m.maxZ) * 0.5f), new Vector3(w, 1f, d), groundMat);
         }
 
         void BuildWater()
         {
-            var water = Mat("water", Water, 0.92f);
+            var water = Mat("water", "#1d5d7d", 0.95f);
+            if (water.HasProperty("_Metallic")) water.SetFloat("_Metallic", 0.22f);
+            if (ShaderLib.WaterNormalTex != null)
+            {
+                ShaderLib.ApplyNormalMap(water, ShaderLib.WaterNormalTex, new Vector2(48f, 48f), 0.72f);
+                if (water.HasProperty("_DetailNormalMap"))
+                {
+                    water.EnableKeyword("_DETAIL_MULX2");
+                    water.SetTexture("_DetailNormalMap", ShaderLib.WaterNormalTex);
+                    water.SetTextureScale("_DetailNormalMap", new Vector2(145f, 145f));
+                    if (water.HasProperty("_DetailNormalMapScale")) water.SetFloat("_DetailNormalMapScale", 0.45f);
+                }
+            }
+            WaterMat = water;
             foreach (var w in Data.waters)
                 Box(w.name, WorldData.W((w.minX + w.maxX) * 0.5f, -0.175f, (w.minZ + w.maxZ) * 0.5f),
                     new Vector3(w.maxX - w.minX, 0.40f, w.maxZ - w.minZ), water, null, false);   // no collider: you swim, vehicles sink
@@ -352,9 +384,21 @@ namespace Rise.World
                         float across = r.k + s * (r.width * 0.5f + 2.4f);
                         var basePos = r.Point(along, across, 0.3f);
                         if (Data.InWater(basePos)) continue;
+                        var toCentre = (r.Point(along, r.k, 0.3f) - basePos).normalized;
+                        if (glbLampBudget > 0)
+                        {
+                            float lampYaw = Mathf.Atan2(toCentre.x, toCentre.z) * Mathf.Rad2Deg;
+                            var lampGo = SpawnWorldGlb("Props/lagos_street_lamp", "Street Lamp", basePos + toCentre * 0.72f, new Vector3(1.8f, 7.3f, 2.2f), lampYaw, false);
+                            if (lampGo != null)
+                            {
+                                glbLampBudget--;
+                                var lens = Entities.CharacterRig.Find(lampGo.transform, "LampLens");
+                                if (lens != null && lens.TryGetComponent<MeshRenderer>(out var lmr)) lmr.sharedMaterial = LampHead;
+                                continue;
+                            }
+                        }
                         Cylinder("Lamp post", basePos, 0.12f, 7f, pole, group, false);
                         // The arm leans over the carriageway (towards the centreline).
-                        var toCentre = (r.Point(along, r.k, 0.3f) - basePos).normalized;
                         var head = basePos + Vector3.up * 7.1f + toCentre * 1.1f;
                         Box("Lamp", head, h ? new Vector3(0.5f, 0.22f, 2.2f) : new Vector3(2.2f, 0.22f, 0.5f), LampHead, group, false);
                     }
@@ -414,6 +458,14 @@ namespace Rise.World
                         var basePos = h ? WorldData.W(along, -3f, across) : WorldData.W(across, -3f, along);
                         Cylinder("Pillar", basePos, 1.1f, height + 2.2f, pillar, group);
                     }
+                }
+                // Signature diamond cable-stayed pylon arches straddling Falomo Bridge (Five Cowrie Creek) & Third Mainland Bridge
+                if (!GameBootstrap.Mobile && (b.id == "falomo" || b.id == "thirdmainland"))
+                {
+                    float midSpan = (b.From + b.To) * 0.5f;
+                    var pylonPos = h ? WorldData.W(midSpan, 0f, b.k) : WorldData.W(b.k, 0f, midSpan);
+                    SpawnWorldGlb("Landmarks/cable_stayed_pylon", b.name + " Cable-Stayed Pylon", pylonPos,
+                        new Vector3(Mathf.Max(27f, deckW + 6.5f), 40f, 64f), h ? 90f : 0f, false);
                 }
             }
         }
@@ -623,15 +675,84 @@ namespace Rise.World
                 }
                 var fp = Footprint(l);
                 float h = Mathf.Max(3f, l.h);
-                string lmGlb = l.kind switch
+                Vector3 lmTargetSize = new Vector3(fp.x, h + 1.5f, fp.y);
+                bool lmCollider = true;
+                string lmGlb = null;
+
+                if (l.id == "theatre" || l.kind == "theatre")
                 {
-                    "museum" => "Landmarks/heritage_house",
-                    "warehouse" or "service" or "artisan" => "Landmarks/old_factory",
-                    "hotel" => "Landmarks/hills_estate",
-                    _ => null
-                };
+                    lmGlb = "Landmarks/national_theatre_iganmu";
+                    lmTargetSize = new Vector3(26f, 13.5f, 22f);
+                }
+                else if (l.id == "mosque" || (l.kind == "worship" && l.name.ToLowerInvariant().Contains("mosque")))
+                {
+                    lmGlb = "Landmarks/lagos_central_mosque";
+                    lmTargetSize = new Vector3(20f, 19.5f, 20f);
+                }
+                else if (l.kind == "worship")
+                {
+                    lmGlb = "Landmarks/cathedral_marina";
+                    lmTargetSize = l.id == "cathedral" ? new Vector3(19f, 23f, 23f) : new Vector3(15.5f, 16.5f, 18.5f);
+                }
+                else if (l.id == "civic")
+                {
+                    lmGlb = "Landmarks/civic_centre_vi";
+                    lmTargetSize = new Vector3(22f, 19f, 18f);
+                }
+                else if (l.id == "ekohotel" || l.id == "banana-towers" || l.id == "maitama-transcorp" || l.id == "ritalori")
+                {
+                    lmGlb = "Landmarks/eko_hotel_vi";
+                    lmTargetSize = new Vector3(l.big ? 27f : 21f, Mathf.Max(18f, h + 3f), l.big ? 21f : 16.5f);
+                }
+                else if (l.id == "tbs")
+                {
+                    lmGlb = "Landmarks/tbs_independence_arch";
+                    lmTargetSize = new Vector3(27f, 14f, 21f);
+                }
+                else if (l.id == "dangote-refinery" || l.id == "warri-refinery" || l.id == "bonny-lng")
+                {
+                    lmGlb = "Landmarks/dangote_refinery_complex";
+                    lmTargetSize = new Vector3(27f, 24f, 21f);
+                }
+                else if (l.id == "apapa-port" || l.id == "apapa-wharf" || l.id == "lekki-deep-port" || l.id == "onne-oil-port")
+                {
+                    lmGlb = "Landmarks/apapa_port_terminal";
+                    lmTargetSize = new Vector3(26f, 21f, 20f);
+                }
+                else if (l.kind == "fuel")
+                {
+                    lmGlb = "Landmarks/lagos_fuel_station";
+                    lmTargetSize = new Vector3(20f, 6.8f, 15.5f);
+                    lmCollider = false; // Keep forecourt drive-through open so cars can pull under the canopy to refuel
+                }
+                else if (l.kind == "mall")
+                {
+                    lmGlb = "Landmarks/lagos_shopping_mall";
+                    lmTargetSize = new Vector3(l.big ? 26f : 21f, Mathf.Max(11.5f, h + 1.5f), l.big ? 19f : 15.5f);
+                }
+                else if (l.id == "broadbank" || l.kind == "office" || (l.kind == "bank" && h >= 16f))
+                {
+                    lmGlb = "Landmarks/lagos_glass_tower";
+                    lmTargetSize = new Vector3(fp.x, h + 2.5f, fp.y);
+                }
+                else
+                {
+                    lmGlb = l.kind switch
+                    {
+                        "museum" => "Landmarks/heritage_house",
+                        "warehouse" or "service" or "artisan" => "Landmarks/old_factory",
+                        "hotel" => "Landmarks/hills_estate",
+                        _ => null
+                    };
+                }
+
                 float signRoofH = h;
-                GameObject spawnedLm = lmGlb != null ? SpawnWorldGlb(lmGlb, l.name, pos, new Vector3(fp.x, h + 1.5f, fp.y), 0f) : null;
+                GameObject spawnedLm = lmGlb != null ? SpawnWorldGlb(lmGlb, l.name, pos, lmTargetSize, 0f, lmCollider) : null;
+                if (spawnedLm != null && l.kind == "fuel")
+                {
+                    // Slim collider on the rear convenience mart only, leaving the forecourt pump lanes drivable
+                    Box(l.name + " mart col", pos + new Vector3(-0.8f, 1.8f, -4.8f), new Vector3(12.5f, 3.6f, 3.5f), Mat("concrete", Concrete), group);
+                }
                 if (spawnedLm != null)
                 {
                     var gb = Entities.CharacterRig.Bounds(spawnedLm);
@@ -659,8 +780,21 @@ namespace Rise.World
             }
         }
 
-        // Wet asphalt reflects the lamps and the sky: raise the roads' smoothness while it rains.
-        public void SetWet(bool wet) { foreach (var key in new[] { "asphalt", "asphalt-hi" }) if (materials.TryGetValue(key, out var m)) m.SetFloat("_Smoothness", wet ? 0.82f : 0.15f); }
+        // Wet asphalt reflects the lamps and the sky: raise road & pavement smoothness and soften micro-roughness while it rains.
+        public void SetWet(bool wet)
+        {
+            foreach (var key in new[] { "asphalt", "asphalt-hi" })
+            {
+                if (!materials.TryGetValue(key, out var m)) continue;
+                m.SetFloat("_Smoothness", wet ? 0.86f : 0.32f);
+                if (m.HasProperty("_BumpScale")) m.SetFloat("_BumpScale", wet ? 0.52f : 1.05f);
+            }
+            foreach (var key in new[] { "pavement", "concrete", "deck" })
+            {
+                if (!materials.TryGetValue(key, out var m)) continue;
+                m.SetFloat("_Smoothness", wet ? 0.68f : 0.26f);
+            }
+        }
 
         public int StadiumModels { get; private set; }
         public int Trees { get; private set; }
@@ -699,44 +833,54 @@ namespace Rise.World
             return true;
         }
 
-        // Trees: tropical and pine models in the Surulere plot interiors
-        // and along the Eko Atlantic shore, height-fitted with a little jitter, kept off the road shoulders.
+        // Trees: Blender-crafted tropical coconut palms along the Eko Atlantic shore, Victoria Island, Ikoyi, Banana Island,
+        // Marina waterfront, and Surulere compounds, plus broadleaf shade trees off the road shoulders.
         void BuildVegetation()
         {
             var group = new GameObject("Vegetation").transform; group.SetParent(GlbRoot != null ? GlbRoot : Root, false);
             var plan = GameBootstrap.Mobile
                 ? new (string model, int count, float height)[]
                 {
-                    ("jabami_anime_tree-grass_v1", 12, 6f),
-                    ("maple_tree", 7, 6.5f),
-                    ("tree_spruce_pine", 7, 7f)
+                    ("coconut_palm", 18, 7.6f),
+                    ("jabami_anime_tree-grass_v1", 10, 6f),
+                    ("maple_tree", 6, 6.5f),
                 }
                 : new (string model, int count, float height)[]
                 {
-                    ("jabami_anime_tree-grass_v1", 20, 6f),
-                    ("maple_tree", 12, 6.8f),
-                    ("tree_spruce_pine", 10, 7f)
+                    ("coconut_palm", 46, 7.8f),
+                    ("jabami_anime_tree-grass_v1", 18, 6f),
+                    ("maple_tree", 10, 6.8f),
+                    ("tree_spruce_pine", 6, 7f)
                 };
+            var palmZones = new (float x0, float x1, float z0, float z1)[]
+            {
+                (346, 614, 312, 332),   // Eko Atlantic coastal promenade
+                (365, 580, 95, 255),    // Victoria Island & Ikoyi avenues
+                (470, 560, 40, 120),    // Banana Island waterfront
+                (560, 860, 190, 260),   // Lekki Phase 1 & Ajah corridor
+                (-120, 120, -120, 120), // Surulere compounds
+            };
             var zones = new (float x0, float x1, float z0, float z1)[] { (-120, -22, -120, -22), (22, 120, -120, -22), (-120, -22, 22, 120), (22, 120, 22, 120), (346, 614, 315, 330) };
             var rng = new System.Random(42);
             foreach (var (model, count, height) in plan)
             {
                 var prefab = Resources.Load<GameObject>("Models/Vegetation/" + model);
                 if (prefab == null) continue;
+                var activeZones = model == "coconut_palm" ? palmZones : zones;
                 for (int i = 0; i < count; i++)
                 {
-                    var z = zones[rng.Next(zones.Length)];
+                    var z = activeZones[rng.Next(activeZones.Length)];
                     bool placed = false;
                     for (int attempt = 0; attempt < 48 && !placed; attempt++)
                     {
                         float dx = Mathf.Lerp(z.x0 + 2f, z.x1 - 2f, (float)rng.NextDouble()), dz = Mathf.Lerp(z.z0 + 2f, z.z1 - 2f, (float)rng.NextDouble());
                         if (Data.InWaterData(dx, dz) || NearRoadData(dx, dz, 7f) || ReservedData(dx, dz)) continue;
                         var tree = Instantiate(prefab, group); tree.name = model;
-                        Entities.CharacterRig.RemapGlbMaterialsToLit(tree, 0.15f);
+                        Entities.CharacterRig.RemapGlbMaterialsToLit(tree, 0.22f);
                         var pos = WorldData.W(dx, 0f, dz); pos.y = Data.DeckHeightAtData(dx, dz);
                         tree.transform.position = pos; tree.transform.rotation = prefab.transform.localRotation; tree.transform.localScale = Vector3.one;
                         var b = Entities.CharacterRig.Bounds(tree);
-                        if (b.size.z > b.size.y || b.size.x > b.size.y)
+                        if (model != "coconut_palm" && (b.size.z > b.size.y || b.size.x > b.size.y))
                         {
                             tree.transform.rotation = Quaternion.Euler(-90f, 0f, 0f) * tree.transform.rotation;
                             b = Entities.CharacterRig.Bounds(tree);
@@ -748,7 +892,7 @@ namespace Rise.World
                         b = Entities.CharacterRig.Bounds(tree);
                         tree.transform.position += new Vector3(pos.x - b.center.x, pos.y - b.min.y, pos.z - b.center.z);
                         foreach (var c in tree.GetComponentsInChildren<Collider>()) Remove(c);
-                        var trunk = tree.AddComponent<BoxCollider>(); trunk.center = tree.transform.InverseTransformPoint(new Vector3(pos.x, pos.y + height * 0.5f, pos.z)); trunk.size = new Vector3(0.6f / k, height / k, 0.6f / k);
+                        var trunk = tree.AddComponent<BoxCollider>(); trunk.center = tree.transform.InverseTransformPoint(new Vector3(pos.x, pos.y + height * 0.45f, pos.z)); trunk.size = new Vector3(0.55f / k, (height * 0.9f) / k, 0.55f / k);
                         Trees++; ObjectCount++; placed = true;
                     }
                 }
@@ -949,6 +1093,8 @@ namespace Rise.World
 
         void BuildFishingBoat(Vector3 pos, float yaw, Material woodMat, Material trimMat, Transform group)
         {
+            if (SpawnWorldGlb("Props/lagoon_canoe", "Fishing Canoe", pos - Vector3.up * 0.18f, new Vector3(1.75f, 0.95f, 6.4f), yaw, false) != null)
+                return;
             var boat = new GameObject("Fishing Boat").transform;
             boat.SetParent(group, false);
             boat.position = pos;
@@ -1099,6 +1245,8 @@ namespace Rise.World
                 float x = pos.x + (float)(rng.NextDouble() - 0.5) * (fp.x + 10f), z = pos.z - (fp.y * 0.5f + 3f + (float)rng.NextDouble() * 4f);
                 if (NearRoadData(x, -z, 5.5f) || Data.InWaterData(x, -z)) continue;
                 var basePos = new Vector3(x, 0.15f, z);
+                if (i < 2 && SpawnWorldGlb("Props/suya_vendor_stall", "Market Stall", basePos, new Vector3(2.8f, 2.7f, 2.6f), (i * 90f) % 360f, true) != null)
+                    continue;
                 Box("Stall", basePos + Vector3.up * 0.5f, new Vector3(2.4f, 1f, 1.4f), Mat("stall", "#7a5a3a"), group);
                 Box("Tarp", basePos + Vector3.up * 2.3f, new Vector3(3f, 0.1f, 2.2f), Mat("tarp" + i % tarps.Length, tarps[i % tarps.Length]), group, false);
             }
@@ -1123,21 +1271,34 @@ namespace Rise.World
             {
                 var pos = b.World(0.3f);
                 bool brt = IsBrtStop(b.id);
-                Cylinder("Post", pos + new Vector3(-2.4f, 0, 0), 0.09f, 3.0f, pole, group);
-                Cylinder("Post", pos + new Vector3(2.4f, 0, 0), 0.09f, 3.0f, pole, group);
-                if (brt)
+                var shelter = SpawnWorldGlb("Props/bus_shelter_lagos", brt ? "BRT Bus Shelter" : "Danfo Bus Shelter", pos, new Vector3(5.8f, 3.2f, 2.6f), 0f, true);
+                if (shelter != null)
                 {
-                    Box("BRT Roof", pos + Vector3.up * 3.05f, new Vector3(6.2f, 0.24f, 2.7f), brtBlue, group, false);
-                    Box("BRT Trim", pos + Vector3.up * 3.22f, new Vector3(6.25f, 0.10f, 2.74f), brtRed, group, false);
-                    Box("BRT Glass Back", pos + new Vector3(0f, 1.55f, -1.05f), new Vector3(4.8f, 2.2f, 0.10f), glassMat, group, false);
-                    Box("Bench", pos + Vector3.up * 0.5f, new Vector3(4.4f, 0.14f, 0.55f), brtBlue, group);
-                    Sign("BRT · " + b.shortName, pos + new Vector3(0, 3.85f, 0), "#ffffff", 0.72f, group);
+                    if (brt)
+                    {
+                        var fascia = Entities.CharacterRig.Find(shelter.transform, "RoofFascia");
+                        if (fascia != null && fascia.TryGetComponent<MeshRenderer>(out var fmr)) fmr.sharedMaterial = brtBlue;
+                    }
+                    Sign(brt ? "BRT · " + b.shortName : b.shortName, pos + new Vector3(0, 3.65f, 0), brt ? "#ffffff" : "#f5c518", 0.72f, group);
                 }
                 else
                 {
-                    Box("Roof", pos + Vector3.up * 2.9f, new Vector3(5.4f, 0.18f, 2.4f), yellow, group, false);
-                    Box("Bench", pos + Vector3.up * 0.5f, new Vector3(4.2f, 0.12f, 0.5f), Mat("bench", "#4a3a2a"), group);
-                    Sign(b.shortName, pos + new Vector3(0, 3.7f, 0), "#141414", 0.7f, group);
+                    Cylinder("Post", pos + new Vector3(-2.4f, 0, 0), 0.09f, 3.0f, pole, group);
+                    Cylinder("Post", pos + new Vector3(2.4f, 0, 0), 0.09f, 3.0f, pole, group);
+                    if (brt)
+                    {
+                        Box("BRT Roof", pos + Vector3.up * 3.05f, new Vector3(6.2f, 0.24f, 2.7f), brtBlue, group, false);
+                        Box("BRT Trim", pos + Vector3.up * 3.22f, new Vector3(6.25f, 0.10f, 2.74f), brtRed, group, false);
+                        Box("BRT Glass Back", pos + new Vector3(0f, 1.55f, -1.05f), new Vector3(4.8f, 2.2f, 0.10f), glassMat, group, false);
+                        Box("Bench", pos + Vector3.up * 0.5f, new Vector3(4.4f, 0.14f, 0.55f), brtBlue, group);
+                        Sign("BRT · " + b.shortName, pos + new Vector3(0, 3.85f, 0), "#ffffff", 0.72f, group);
+                    }
+                    else
+                    {
+                        Box("Roof", pos + Vector3.up * 2.9f, new Vector3(5.4f, 0.18f, 2.4f), yellow, group, false);
+                        Box("Bench", pos + Vector3.up * 0.5f, new Vector3(4.2f, 0.12f, 0.5f), Mat("bench", "#4a3a2a"), group);
+                        Sign(b.shortName, pos + new Vector3(0, 3.7f, 0), "#141414", 0.7f, group);
+                    }
                 }
                 BuildLawmaBin(pos + new Vector3(3.4f, 0f, 0.2f), group, false);
             }
@@ -1146,6 +1307,8 @@ namespace Rise.World
         // Iconic vivid-orange LAWMA street wheelie bins and roll-on dumpsters ("KEEP LAGOS CLEAN").
         void BuildLawmaBin(Vector3 basePos, Transform group, bool skip)
         {
+            if (!skip && SpawnWorldGlb("Props/lawma_bin", "LAWMA Wheelie Bin", basePos, new Vector3(0.75f, 1.15f, 0.80f), 0f, false) != null)
+                return;
             var lawmaMat = Mat("lawma-orange", LawmaOrange, 0.45f);
             var lidMat = Mat("lawma-lid", "#222428", 0.35f);
             if (skip)
@@ -1187,6 +1350,8 @@ namespace Rise.World
                         Box("AC unit", pos + new Vector3(-4.2f, 2.4f, 5.18f), new Vector3(0.85f, 0.55f, 0.35f), Mat("ac-unit", "#d8dce0"), group, false);
                     if (SpawnWorldGlb("Props/doors_window", "Front Door & Window", pos + new Vector3(0f, 0.1f, 5.12f), new Vector3(2.4f, 2.5f, 0.35f), 0f, false) == null)
                         Box("Front door", pos + new Vector3(0f, 1.15f, 5.08f), new Vector3(1.5f, 2.3f, 0.16f), Mat("door-wood", "#4a3222"), group, false);
+                    SpawnWorldGlb("Props/diesel_generator", "Compound Generator", pos + new Vector3(7.4f, 0f, -3.2f), new Vector3(1.15f, 0.90f, 0.75f), 90f, false);
+                    SpawnWorldGlb("Props/water_tank_tower", "Overhead Water Tank", pos + new Vector3(-7.6f, 0f, -5.8f), new Vector3(1.55f, 3.85f, 1.55f), 0f, false);
                 }
                 if (!string.IsNullOrEmpty(p.sign)) Sign(p.sign, pos + new Vector3(0, 2.6f, 10.6f), "#ffffff", 0.6f, group);
             }
@@ -1246,6 +1411,25 @@ namespace Rise.World
 
         void Tower(Vector3 pos, float w, float d, float h, Transform group, System.Random rng)
         {
+            if (glbTowerBudget > 0 && rng.NextDouble() < 0.72)
+            {
+                float yaw = rng.Next(0, 4) * 90f;
+                var towerGo = SpawnWorldGlb("Landmarks/lagos_glass_tower", "Curtain Wall Tower", pos, new Vector3(w, h, d), yaw, true);
+                if (towerGo != null)
+                {
+                    // Stretch Y cleanly so each commercial tower keeps its distinct skyline height
+                    var tb = Entities.CharacterRig.Bounds(towerGo);
+                    if (tb.size.y > 0.1f && Mathf.Abs(tb.size.y - h) > 1.5f)
+                    {
+                        var ls = towerGo.transform.localScale;
+                        towerGo.transform.localScale = new Vector3(ls.x, ls.y * (h / tb.size.y), ls.z);
+                        tb = Entities.CharacterRig.Bounds(towerGo);
+                        towerGo.transform.position += new Vector3(0f, pos.y - tb.min.y, 0f);
+                    }
+                    glbTowerBudget--;
+                    return;
+                }
+            }
             var glass = rng.NextDouble() < 0.55 ? Mat("glass", Glass, 0.85f) : Mat("tower", "#cfd3d6", 0.5f);
             Box("Tower", pos + Vector3.up * h * 0.5f, new Vector3(w, h, d), glass, group);
             Box("Crown", pos + Vector3.up * (h + 0.6f), new Vector3(w * 0.6f, 1.2f, d * 0.6f), Mat("parapet", "#6b655a"), group, false);
@@ -1276,9 +1460,19 @@ namespace Rise.World
             else Box("Parapet", pos + Vector3.up * (h + 0.25f), new Vector3(w + 0.4f, 0.5f, d + 0.4f), Mat("parapet", "#6b655a"), group, false);
             if (GameBootstrap.Mobile && !Application.isEditor) return;
             // Water tank, AC unit, balcony, and generator: Lagos compound details.
-            Cylinder("Tank", pos + new Vector3(w * 0.3f, h + (zincRoof && h < 5f ? 0.3f : 0.5f), d * 0.25f), 0.7f, 1.2f, Mat("tank", Black), group, false);
+            bool use3dCompoundProps = glbPropBudget > 0 && (Mathf.Abs(Mathf.RoundToInt(pos.x * 11f + pos.z * 23f)) % 4 == 0);
+            if (use3dCompoundProps)
+            {
+                glbPropBudget--;
+                SpawnWorldGlb("Props/water_tank_tower", "Overhead Water Tank", pos + new Vector3(-w * 0.5f - 1.1f, 0f, -d * 0.35f), new Vector3(1.45f, 3.65f, 1.45f), 0f, false);
+                SpawnWorldGlb("Props/diesel_generator", "Generator", pos + new Vector3(w * 0.5f + 0.85f, 0f, -d * 0.25f), new Vector3(1.1f, 0.88f, 0.72f), 90f, false);
+            }
+            else
+            {
+                Cylinder("Tank", pos + new Vector3(w * 0.3f, h + (zincRoof && h < 5f ? 0.3f : 0.5f), d * 0.25f), 0.7f, 1.2f, Mat("tank", Black), group, false);
+                Box("Generator", pos + new Vector3(w * 0.5f + 0.7f, 0.45f, -d * 0.25f), new Vector3(1.1f, 0.9f, 0.75f), Mat("gen-box", Yellow), group, false);
+            }
             Box("AC unit", pos + new Vector3(-w * 0.28f, Mathf.Min(h - 0.8f, 2.6f), d * 0.5f + 0.18f), new Vector3(0.85f, 0.55f, 0.35f), Mat("ac-unit", "#d8dce0"), group, false);
-            Box("Generator", pos + new Vector3(w * 0.5f + 0.7f, 0.45f, -d * 0.25f), new Vector3(1.1f, 0.9f, 0.75f), Mat("gen-box", Yellow), group, false);
             if (h >= 6.5f) Box("Balcony", pos + new Vector3(0f, 3.6f, d * 0.5f + 0.6f), new Vector3(w * 0.55f, 0.25f, 1.2f), Mat("concrete", Concrete), group, false);
         }
 
@@ -1459,7 +1653,9 @@ namespace Rise.World
                 var r = Data.FindRoad(t.axis, t.k); if (r == null) continue;
                 bool h = r.Horizontal;
                 float width = r.width;
-                Box("Canopy", r.Point(t.at, r.k, 6f), h ? new Vector3(8f, 0.5f, width + 4f) : new Vector3(width + 4f, 0.5f, 8f), Mat("canopy", "#2f5d8a"), group, false);
+                var canopyPos = r.Point(t.at, r.k, 5.6f);
+                if (SpawnWorldGlb("Landmarks/lekki_toll_canopy", t.name + " Canopy", canopyPos, new Vector3(width + 6f, 2.8f, 9f), h ? 90f : 0f, false) == null)
+                    Box("Canopy", r.Point(t.at, r.k, 6f), h ? new Vector3(8f, 0.5f, width + 4f) : new Vector3(width + 4f, 0.5f, 8f), Mat("canopy", "#2f5d8a"), group, false);
                 int booths = Mathf.Max(2, Mathf.FloorToInt(width / 9f));
                 for (int i = 0; i < booths; i++)
                 {
@@ -1467,7 +1663,7 @@ namespace Rise.World
                     Box("Booth", r.Point(t.at, across, 1.5f), h ? new Vector3(2.2f, 3f, 1.6f) : new Vector3(1.6f, 3f, 2.2f), Mat("booth", "#e4d14b"), group);
                     Box("Pillar", r.Point(t.at, across, 4.4f), new Vector3(0.6f, 2.9f, 0.6f), Mat("pillar", "#8f8b82"), group, false);
                 }
-                Sign(t.name.ToUpper(), r.Point(t.at, r.k, 7.4f), "#ffffff", 1.2f, group);
+                Sign(t.name.ToUpper(), r.Point(t.at, r.k, 8.2f), "#ffffff", 1.2f, group);
             }
         }
 
@@ -1521,17 +1717,21 @@ namespace Rise.World
             foreach (var k in Data.kiosks)
             {
                 var pos = k.World(0.3f);
-                Box("Kiosk", pos + Vector3.up * 1.3f, new Vector3(2.6f, 2.6f, 2.2f), Mat("kiosk", "#2e7d32"), group);
-                Sign("POS", pos + new Vector3(0, 3.1f, 0), "#ffffff", 0.6f, group);
+                if (SpawnWorldGlb("Props/pos_kiosk", "POS Kiosk", pos, new Vector3(2.6f, 2.75f, 2.35f), 0f, true) == null)
+                    Box("Kiosk", pos + Vector3.up * 1.3f, new Vector3(2.6f, 2.6f, 2.2f), Mat("kiosk", "#2e7d32"), group);
+                Sign("POS", pos + new Vector3(0, 3.05f, 0), "#141414", 0.62f, group);
                 if (kIdx++ < 12)
-                    SpawnWorldGlb("Props/newspaper_stack", "Newspaper Stand", pos + new Vector3(-1.55f, 0f, 0.4f), new Vector3(0.75f, 0.65f, 0.75f), 0f, false);
+                    SpawnWorldGlb("Props/newspaper_stack", "Newspaper Stand", pos + new Vector3(-1.65f, 0f, 0.4f), new Vector3(0.75f, 0.65f, 0.75f), 0f, false);
                 BuildLawmaBin(pos + new Vector3(1.9f, 0f, 0f), group, false);
             }
             foreach (var v in Data.vendors)
             {
                 var pos = v.World(0.3f);
-                Box("Table", pos + Vector3.up * 0.5f, new Vector3(2f, 0.9f, 1.2f), Mat("stall", "#7a5a3a"), group);
-                Box("Umbrella", pos + Vector3.up * 2.4f, new Vector3(2.6f, 0.12f, 2.6f), Mat("umbrella", "#d9534f"), group, false);
+                if (SpawnWorldGlb("Props/suya_vendor_stall", "Roadside Suya & Vendor Stall", pos, new Vector3(2.8f, 2.7f, 2.6f), 0f, true) == null)
+                {
+                    Box("Table", pos + Vector3.up * 0.5f, new Vector3(2f, 0.9f, 1.2f), Mat("stall", "#7a5a3a"), group);
+                    Box("Umbrella", pos + Vector3.up * 2.4f, new Vector3(2.6f, 0.12f, 2.6f), Mat("umbrella", "#d9534f"), group, false);
+                }
             }
             if (Data.TryPlace("lawma", out var lawmaDepot))
             {

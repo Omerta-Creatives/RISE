@@ -210,18 +210,27 @@ namespace Rise.World
                 boatGo.transform.SetParent(root, false);
                 boatGo.transform.position = aW;
 
-                void HullPart(string n, Vector3 lp, Vector3 ls, Material m)
+                var canoeModel = CharacterRig.InstantiateGlb("Props/lagoon_canoe", "DugoutCanoe", aW, new Vector3(1.75f, 0.95f, 6.4f), boatGo.transform, 0f, false);
+                if (canoeModel != null)
                 {
-                    var p = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                    p.name = n; p.transform.SetParent(boatGo.transform, false);
-                    p.transform.localPosition = lp; p.transform.localScale = ls;
-                    p.GetComponent<MeshRenderer>().sharedMaterial = m;
-                    Destroy(p.GetComponent<Collider>());
+                    canoeModel.transform.localPosition = new Vector3(0f, 0.04f, 0f);
+                    canoeModel.transform.localRotation = Quaternion.identity;
                 }
-                HullPart("Hull", new Vector3(0f, 0.18f, 0f), new Vector3(1.65f, 0.45f, 6.4f), woodMat);
-                HullPart("Gunwale", new Vector3(0f, 0.42f, 0f), new Vector3(1.78f, 0.14f, 6.6f), trimMat);
-                HullPart("FishNetPile", new Vector3(0f, 0.48f, 0.6f), new Vector3(1.1f, 0.32f, 1.4f), netMat);
-                HullPart("Outboard", new Vector3(0f, 0.42f, -3.3f), new Vector3(0.38f, 0.65f, 0.48f), motorMat);
+                else
+                {
+                    void HullPart(string n, Vector3 lp, Vector3 ls, Material m)
+                    {
+                        var p = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                        p.name = n; p.transform.SetParent(boatGo.transform, false);
+                        p.transform.localPosition = lp; p.transform.localScale = ls;
+                        p.GetComponent<MeshRenderer>().sharedMaterial = m;
+                        Destroy(p.GetComponent<Collider>());
+                    }
+                    HullPart("Hull", new Vector3(0f, 0.18f, 0f), new Vector3(1.65f, 0.45f, 6.4f), woodMat);
+                    HullPart("Gunwale", new Vector3(0f, 0.42f, 0f), new Vector3(1.78f, 0.14f, 6.6f), trimMat);
+                    HullPart("FishNetPile", new Vector3(0f, 0.48f, 0.6f), new Vector3(1.1f, 0.32f, 1.4f), netMat);
+                    HullPart("Outboard", new Vector3(0f, 0.42f, -3.3f), new Vector3(0.38f, 0.65f, 0.48f), motorMat);
+                }
 
                 // Captain at the stern and net-caster fisherman at the bow
                 for (int f = 0; f < 2; f++)

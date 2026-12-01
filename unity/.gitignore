@@ -27,6 +27,7 @@ Builds/
 .vscode/
 # OS
 .DS_Store
+._*
 # Crash reports
 sysinfo.txt
 *.apk

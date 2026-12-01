@@ -130,6 +130,7 @@ function findFilesRecursive(dir, ext) {
   const results = [];
   if (!existsSync(dir)) return results;
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name.startsWith('._')) continue;
     const full = join(dir, entry.name);
     if (entry.isDirectory()) results.push(...findFilesRecursive(full, ext));
     else if (entry.name.endsWith(ext)) results.push(full);

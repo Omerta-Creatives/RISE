@@ -9,10 +9,11 @@ namespace Rise.UI
         public static SoundSystem I { get; private set; }
 
         Session session;
-        AudioSource engineSrc, rainSrc, genSrc, streetAmbienceSrc, owambeMusicSrc, sfxSrc;
+        AudioSource engineSrc, screechSrc, rainSrc, genSrc, streetAmbienceSrc, owambeMusicSrc, sfxSrc;
         readonly AudioSource[] sfxPool = new AudioSource[4];
-        int sfxPoolIdx;
-        AudioClip chimeClip, hornClip, gunshotClip, whistleClip, kickClip, woodworkClip, crowdClip, streetAmbienceClip, owambeMusicClip;
+        int sfxPoolIdx, lastGear;
+        float shiftBlipT;
+        AudioClip chimeClip, hornClip, gunshotClip, whistleClip, kickClip, woodworkClip, crowdClip, footstepClip, landClip, streetAmbienceClip, owambeMusicClip;
         public bool Initialized { get; private set; }
         public string CurrentBiome { get; private set; } = "coastal";
         public string CurrentMusicStyle { get; private set; } = "Afrobeats & Owambe";
@@ -77,6 +78,7 @@ namespace Rise.UI
                 gameObject.AddComponent<AudioListener>();
 
             engineSrc = MakeLoopSource("Engine Audio", MakeEngineClip());
+            screechSrc = MakeLoopSource("Tyre Screech Audio", MakeTyreScreechClip());
             rainSrc = MakeLoopSource("Rain Audio", MakeRainClip());
             genSrc = MakeLoopSource("Generator Audio", MakeGeneratorClip());
             streetAmbienceClip = MakeStreetAmbienceClip();
@@ -100,6 +102,8 @@ namespace Rise.UI
             kickClip = MakeKickClip();
             woodworkClip = MakeWoodworkClip();
             crowdClip = MakeCrowdClip();
+            footstepClip = MakeFootstepClip();
+            landClip = MakeLandClip();
             Initialized = true;
         }
 
@@ -130,7 +134,7 @@ namespace Rise.UI
 
         static AudioClip MakeEngineClip()
         {
-            // One second of lowpass-smoothed 55 Hz sawtooth (110 cycles in 22050 samples for seamless loop).
+            // Multi-harmonic combustion note (55 Hz fundamental + 110 Hz octave + 165 Hz fifth) lowpass-shaped for realistic engine timbre.
             int n = SampleRate;
             var data = new float[n];
             float prev = 0f;
@@ -138,11 +142,68 @@ namespace Rise.UI
             for (int i = 0; i < n; i++)
             {
                 float t = (float)i / SampleRate;
-                float raw = 2f * ((t * freq) - Mathf.Floor(0.5f + t * freq));
-                prev = prev + 0.12f * (raw - prev);
-                data[i] = prev * 0.6f;
+                float saw = 2f * ((t * freq) - Mathf.Floor(0.5f + t * freq));
+                float body = saw * 0.65f + Mathf.Sin(t * freq * 2f * Mathf.PI * 2f) * 0.28f + Mathf.Sin(t * freq * 3f * Mathf.PI * 2f) * 0.14f;
+                prev = prev + 0.14f * (body - prev);
+                data[i] = prev * 0.62f;
             }
             var clip = AudioClip.Create("EngineHum", n, 1, SampleRate, false);
+            clip.SetData(data, 0);
+            return clip;
+        }
+
+        static AudioClip MakeTyreScreechClip()
+        {
+            int n = SampleRate;
+            var data = new float[n];
+            var rng = new System.Random(404);
+            for (int i = 0; i < n; i++)
+            {
+                float t = (float)i / SampleRate;
+                float fm = Mathf.Sin(t * 26f * Mathf.PI * 2f) * 38f;
+                float squeal = Mathf.Sin(t * (980f + fm) * Mathf.PI * 2f) * 0.45f + Mathf.Sin(t * (1490f - fm * 0.7f) * Mathf.PI * 2f) * 0.28f;
+                float scrub = ((float)rng.NextDouble() * 2f - 1f) * 0.22f;
+                data[i] = Mathf.Clamp((squeal + scrub) * 0.42f, -1f, 1f);
+            }
+            var clip = AudioClip.Create("TyreScreechLoop", n, 1, SampleRate, false);
+            clip.SetData(data, 0);
+            return clip;
+        }
+
+        static AudioClip MakeFootstepClip()
+        {
+            int n = Mathf.RoundToInt(SampleRate * 0.085f);
+            var data = new float[n];
+            var rng = new System.Random(515);
+            float lp = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                float t = (float)i / SampleRate;
+                float noise = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp += 0.32f * (noise - lp);
+                float heel = Mathf.Sin(t * 135f * Mathf.PI * 2f) * Mathf.Exp(-t * 58f);
+                float grit = lp * Mathf.Exp(-t * 42f);
+                data[i] = Mathf.Clamp((heel * 0.55f + grit * 0.65f) * 0.48f, -1f, 1f);
+            }
+            var clip = AudioClip.Create("FootstepTap", n, 1, SampleRate, false);
+            clip.SetData(data, 0);
+            return clip;
+        }
+
+        static AudioClip MakeLandClip()
+        {
+            int n = Mathf.RoundToInt(SampleRate * 0.14f);
+            var data = new float[n];
+            var rng = new System.Random(616);
+            for (int i = 0; i < n; i++)
+            {
+                float t = (float)i / SampleRate;
+                float freq = Mathf.Lerp(120f, 44f, t / 0.14f);
+                float thud = Mathf.Sin(t * freq * Mathf.PI * 2f) * Mathf.Exp(-t * 28f);
+                float scuff = ((float)rng.NextDouble() * 2f - 1f) * Mathf.Exp(-t * 36f) * 0.35f;
+                data[i] = Mathf.Clamp((thud * 0.72f + scuff) * 0.55f, -1f, 1f);
+            }
+            var clip = AudioClip.Create("JumpLand", n, 1, SampleRate, false);
             clip.SetData(data, 0);
             return clip;
         }
@@ -373,6 +434,10 @@ namespace Rise.UI
 
         public void PlayCrowdCheer() => PlayPolySfx(crowdClip, 0.55f, 0.04f);
 
+        public void PlayFootstep(bool running = false) => PlayPolySfx(footstepClip, running ? 0.24f : 0.14f, 0.10f);
+
+        public void PlayLand(float volume = 0.42f) => PlayPolySfx(landClip, volume, 0.06f);
+
         void Update()
         {
             if (!Initialized || session == null || session.State?.S == null) return;
@@ -382,10 +447,27 @@ namespace Rise.UI
 
             bool driving = on && session.Vehicle != null;
             float kmh = driving ? session.Vehicle.Kmh : 0f;
-            float targetPitch = driving ? 1f + (kmh * 1.6f) / 55f : 1f;
-            float targetEngineVol = driving ? (0.08f + Mathf.Min(0.12f, kmh / 600f)) * master : 0f;
-            engineSrc.pitch = Mathf.Lerp(engineSrc.pitch, targetPitch, 1f - Mathf.Exp(-10f * dt));
-            engineSrc.volume = Mathf.Lerp(engineSrc.volume, targetEngineVol, 1f - Mathf.Exp(-7f * dt));
+            int gear = kmh < 22f ? 0 : kmh < 46f ? 1 : kmh < 74f ? 2 : kmh < 106f ? 3 : 4;
+            if (driving && gear > lastGear) shiftBlipT = 0.09f;
+            if (!driving) gear = 0;
+            lastGear = gear;
+            if (shiftBlipT > 0f) shiftBlipT = Mathf.Max(0f, shiftBlipT - dt);
+
+            float[] gearMin = { 0f, 18f, 40f, 66f, 96f };
+            float[] gearSpan = { 24f, 30f, 36f, 42f, 65f };
+            float gearRpm01 = driving ? Mathf.Clamp01((kmh - gearMin[gear]) / gearSpan[gear]) : 0f;
+            float targetPitch = driving ? (0.86f + gear * 0.14f + gearRpm01 * 0.92f) * (shiftBlipT > 0f ? 0.84f : 1f) : 1f;
+            float targetEngineVol = driving ? (0.08f + Mathf.Min(0.14f, kmh / 520f)) * (shiftBlipT > 0f ? 0.55f : 1f) * master : 0f;
+            engineSrc.pitch = Mathf.Lerp(engineSrc.pitch, targetPitch, 1f - Mathf.Exp(-12f * dt));
+            engineSrc.volume = Mathf.Lerp(engineSrc.volume, targetEngineVol, 1f - Mathf.Exp(-8f * dt));
+
+            if (screechSrc != null)
+            {
+                bool squeal = driving && (session.Vehicle.IsDrifting || (session.Vehicle.IsBraking && kmh > 38f));
+                float targetScreech = squeal ? (session.Vehicle.IsDrifting ? 0.16f : 0.09f) * master : 0f;
+                screechSrc.volume = Mathf.Lerp(screechSrc.volume, targetScreech, 1f - Mathf.Exp(-12f * dt));
+                screechSrc.pitch = 0.92f + Mathf.Clamp01(kmh / 120f) * 0.24f;
+            }
 
             bool raining = on && session.Weather != null && session.Weather.Raining;
             rainSrc.volume = Mathf.Lerp(rainSrc.volume, raining ? 0.035f * master : 0f, 1f - Mathf.Exp(-2f * dt));

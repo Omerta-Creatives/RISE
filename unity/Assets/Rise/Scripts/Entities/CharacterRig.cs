@@ -1325,12 +1325,43 @@ namespace Rise.Entities
                         Color col = src.HasProperty("baseColorFactor") ? src.GetColor("baseColorFactor") : src.color;
                         lit.color = col;
                         if (lit.HasProperty("_BaseColor")) lit.SetColor("_BaseColor", col);
-                        if (src.HasProperty("bumpTexture"))
+
+                        // Preserve Principled BSDF metallic & roughness factors from Blender / glTFast
+                        float matSmooth = smoothness;
+                        if (src.HasProperty("roughnessFactor"))
+                            matSmooth = Mathf.Clamp01(1f - src.GetFloat("roughnessFactor"));
+                        else if (src.HasProperty("_Smoothness"))
+                            matSmooth = src.GetFloat("_Smoothness");
+                        lit.SetFloat("_Smoothness", matSmooth);
+
+                        if (lit.HasProperty("_Metallic"))
                         {
-                            var bump = src.GetTexture("bumpTexture");
-                            if (bump != null && lit.HasProperty("_BumpMap")) lit.SetTexture("_BumpMap", bump);
+                            float metallic = src.HasProperty("metallicFactor") ? Mathf.Clamp01(src.GetFloat("metallicFactor")) : 0f;
+                            lit.SetFloat("_Metallic", metallic);
                         }
-                        lit.SetFloat("_Smoothness", smoothness);
+
+                        Texture bump = src.HasProperty("bumpTexture") ? src.GetTexture("bumpTexture")
+                            : (src.HasProperty("normalTexture") ? src.GetTexture("normalTexture") : null);
+                        if (bump != null && lit.HasProperty("_BumpMap"))
+                        {
+                            lit.EnableKeyword("_NORMALMAP");
+                            lit.SetTexture("_BumpMap", bump);
+                        }
+                        if (src.HasProperty("occlusionTexture") && lit.HasProperty("_OcclusionMap"))
+                        {
+                            var occ = src.GetTexture("occlusionTexture");
+                            if (occ != null) lit.SetTexture("_OcclusionMap", occ);
+                        }
+                        if (src.HasProperty("emissiveFactor"))
+                        {
+                            Color em = src.GetColor("emissiveFactor");
+                            if (em.maxColorComponent > 0.02f)
+                            {
+                                lit.EnableKeyword("_EMISSION");
+                                lit.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
+                                lit.SetColor("_EmissionColor", em);
+                            }
+                        }
                         lit.enableInstancing = true;
                         glbLitMatCache[src] = lit;
                     }

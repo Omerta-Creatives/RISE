@@ -13,6 +13,7 @@ namespace Rise.World
         Light sun;
         Material lampHead, skyDomeMat, sunDiscMat;
         Transform skyDome, sunDisc;
+        [System.NonSerialized] public Material WaterMat;
         [System.NonSerialized] public Weather Weather;
         [System.NonSerialized] public Events Events;
         static readonly Color NightAmbient = new Color(0.12f, 0.15f, 0.24f), DayAmbient = new Color(0.68f, 0.66f, 0.64f);
@@ -144,7 +145,23 @@ namespace Rise.World
         void LateUpdate()
         {
             var cam = Camera.main;
-            if (cam != null && skyDome != null) skyDome.position = cam.transform.position;
+            if (cam != null && skyDome != null)
+            {
+                skyDome.position = cam.transform.position;
+                skyDome.rotation = Quaternion.Euler(0f, Time.time * 0.22f, 0f);
+            }
+            if (WaterMat != null)
+            {
+                float wt = Time.time;
+                bool stormy = Weather != null && (Weather.Storm || Weather.Raining);
+                float spd = stormy ? 1.55f : 1.0f;
+                if (WaterMat.HasProperty("_BumpMap"))
+                    WaterMat.SetTextureOffset("_BumpMap", new Vector2(wt * 0.015f * spd, wt * 0.010f * spd));
+                if (WaterMat.HasProperty("_DetailNormalMap"))
+                    WaterMat.SetTextureOffset("_DetailNormalMap", new Vector2(-wt * 0.032f * spd, wt * 0.024f * spd));
+                if (WaterMat.HasProperty("_BumpScale"))
+                    WaterMat.SetFloat("_BumpScale", stormy ? 1.12f : 0.72f);
+            }
         }
 
         public void SetTime(float clock, int day) { Clock = Mathf.Repeat(clock, 24f); Day = day; Apply(); }
@@ -211,6 +228,16 @@ namespace Rise.World
                 }
             }
             if (lampHead != null) lampHead.SetColor("_EmissionColor", Events != null && Events.Outage > 0f ? Color.black : Color.Lerp(new Color(1f, 0.72f, 0.3f) * 2.4f, Color.black, Mathf.Clamp01(e * 3f + 0.3f)));
+            if (WaterMat != null)
+            {
+                var dayWater = new Color(0.11f, 0.38f, 0.51f);
+                var duskWater = new Color(0.18f, 0.31f, 0.42f);
+                var nightWater = new Color(0.04f, 0.09f, 0.16f);
+                var wCol = Color.Lerp(nightWater, Color.Lerp(dayWater, duskWater, goldenHour * 0.65f), t);
+                if (Weather != null && Weather.Raining) wCol = Color.Lerp(wCol, new Color(0.12f, 0.20f, 0.26f), 0.45f);
+                WaterMat.color = wCol;
+                if (WaterMat.HasProperty("_BaseColor")) WaterMat.SetColor("_BaseColor", wCol);
+            }
         }
     }
 }

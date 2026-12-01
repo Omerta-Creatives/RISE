@@ -438,6 +438,7 @@ namespace Rise
                 var menu = new Menu { Title = "Yaba College of Technology", Subtitle = "Computer Systems diploma", Line = st.collegeGraduated ? "Your Yaba Tech Diploma don complete. The Alagomeji Tech Hub dey hire." : st.collegeSemester >= 0 ? $"Welcome back. You don complete {st.collegeSemester} of {cfg.semesters} semesters for Computer Systems." : $"Enrol for the Computer Systems diploma, study {cfg.semesters} semesters, and qualify for IT support work." };
                 if (st.collegeSemester < 0) menu.Options.Add(new MenuOption { Label = $"Enrol · Computer Systems diploma · ₦{cfg.enrollment:N0}", Action = () => Enrol() });
                 else if (!st.collegeGraduated) menu.Options.Add(new MenuOption { Label = $"Study semester {st.collegeSemester + 1} · ₦{cfg.semester:N0} · {cfg.duration}h", Action = () => StudySemester() });
+                if (!InInterior) menu.Options.Add(new MenuOption { Label = "Step inside Yaba Tech Computer Lab", Action = () => EnterInterior(p.name, "cafe", () => OpenSchoolMenu(p)) });
                 menu.Options.Add(new MenuOption { Label = "Leave", Action = null });
                 OpenMenu(menu);
                 return;
@@ -461,6 +462,7 @@ namespace Rise
                     }
                 });
             }
+            if (!InInterior) m.Options.Add(new MenuOption { Label = $"Step inside {p?.name ?? "Lecture Hall"}", Action = () => EnterInterior(p?.name ?? "Community Grammar School", "office", () => OpenSchoolMenu(p)) });
             m.Options.Add(new MenuOption { Label = "Leave", Action = null });
             OpenMenu(m);
         }

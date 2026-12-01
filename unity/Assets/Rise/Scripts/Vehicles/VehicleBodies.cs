@@ -65,22 +65,29 @@ namespace Rise.Vehicles
             ["car"] = new[] { "1997_nissan_200sx_s14", "2015_dodge_charger_srt_hellcat", "2015_mercedes-benz_s65_amg_coupe" },
             ["luxury"] = new[] { "2015_mercedes-benz_s65_amg_coupe", "2018_audi_e-tron_gt_concept", "2026_ferrari_296_speciale_a", "ferrari_f40_modified", "2015_dodge_charger_srt_hellcat" },
             ["sports"] = new[] { "2026_ferrari_296_speciale_a", "ferrari_f40_modified", "2018_audi_e-tron_gt_concept", "1997_nissan_200sx_s14" },
-            ["police"] = new[] { "2015_dodge_charger_srt_hellcat", "1997_nissan_200sx_s14" },
-            ["lawma"] = new[] { "isuzu_cargo_base_truck", "tata_signa_cargo_truck" },
+            ["police"] = new[] { "npf_hilux_patrol", "npf_hilux_patrol", "2015_dodge_charger_srt_hellcat" },
+            ["lawma"] = new[] { "lawma_compactor_truck", "isuzu_cargo_base_truck" },
             ["fire"] = new[] { "tata_signa_cargo_truck", "2003-gmc-topkick-c6500" },
-            ["ambulance"] = new[] { "volkswagen_crafter" },
+            ["ambulance"] = new[] { "lasambus_ambulance", "volkswagen_crafter" },
             ["delivery"] = new[] { "isuzu_cargo_base_truck", "volkswagen_crafter" },
             ["truck"] = new[] { "tata_signa_cargo_truck", "isuzu_cargo_base_truck", "heavy_commercial_vehicle_hcv" },
-            ["danfo"] = new[] { "danfo_vanagon" },
-            ["keke"] = new[] { "keke_bajaj_re" },
-            ["korope"] = new[] { "suzuki_carry_minivan" },
-            ["okada"] = new[] { "suzuki_gsx-r750" },
-            ["brt"] = new[] { "volkswagen_crafter" },
-            ["army"] = new[] { "2003-gmc-topkick-c6500", "dodge_ram_1500_rebel" },
-            ["tanker"] = new[] { "fuel_truck", "heavy_commercial_vehicle_hcv" },
+            ["danfo"] = new[] { "lagos_danfo_t3", "lagos_danfo_t3", "lagos_molue_bus", "danfo_vanagon" },
+            ["keke"] = new[] { "lagos_keke_napep", "lagos_keke_napep", "keke_bajaj_re" },
+            ["korope"] = new[] { "lagos_korope_minibus", "lagos_korope_minibus", "suzuki_carry_minivan" },
+            ["okada"] = new[] { "lagos_okada_boxer", "lagos_okada_boxer", "suzuki_gsx-r750" },
+            ["brt"] = new[] { "lamata_brt_bus" },
+            ["army"] = new[] { "2003-gmc-topkick-c6500", "npf_hilux_patrol", "dodge_ram_1500_rebel" },
+            ["tanker"] = new[] { "nnpc_fuel_tanker", "fuel_truck", "heavy_commercial_vehicle_hcv" },
             ["pickup"] = new[] { "dodge_ram_1500_rebel", "lightbody_90_md_pickup_-_low_poly_model" },
             ["van"] = new[] { "volkswagen_crafter" },
             ["motorcycle"] = new[] { "2008_kawasaki_ninja_zx-10r-em", "suzuki_hayabusa_gsx-1300r-k8" },
+        };
+
+        static readonly HashSet<string> BespokeNigerianVehicles = new HashSet<string>
+        {
+            "lagos_danfo_t3", "lagos_keke_napep", "lagos_okada_boxer", "lamata_brt_bus",
+            "lagos_korope_minibus", "lagos_molue_bus", "npf_hilux_patrol",
+            "lawma_compactor_truck", "nnpc_fuel_tanker", "lasambus_ambulance"
         };
         // Extra yaw (degrees) to bring a model's native front onto +z. glTFast keeps glTF +Z as Unity +z, so most models need
         // none; the keke's front is along glTF +X, which is -x in Unity.
@@ -137,7 +144,8 @@ namespace Rise.Vehicles
                     || n == "Object_18" || n == "Object_134")
                     rend.gameObject.SetActive(false);   // inactive: also out of the fitting bounds
             }
-            if (LitRemap.Contains(name)) RemapToLit(model);
+            if (BespokeNigerianVehicles.Contains(name)) Entities.CharacterRig.RemapGlbMaterialsToLit(model);
+            else if (LitRemap.Contains(name)) RemapToLit(model);
             var fix = FixOverride?.Invoke(name) ?? (ModelFix.TryGetValue(name, out var f) ? f : Vector3.zero);
             model.transform.localRotation = Quaternion.Euler(0f, ModelYaw.TryGetValue(name, out var yaw) ? yaw : 0f, 0f) * Quaternion.Euler(fix);
             // A model whose long axis lies along x is turned a quarter so its length runs along z (the front/back ambiguity
@@ -148,14 +156,14 @@ namespace Rise.Vehicles
             // Scale to the class length, cap stylized roof height to human scale, feet on the ground, centred on the axle line.
             float kz = b.size.z > 0.01f ? cls.len / b.size.z : 1f;
             float kx = kz, ky = kz;
-            if (cls.id == "car" || cls.id == "luxury" || cls.id == "police")
+            if ((cls.id == "car" || cls.id == "luxury" || cls.id == "police") && !BespokeNigerianVehicles.Contains(name))
             {
                 bool suv = name.Contains("suv");
                 float maxH = suv ? 1.68f : 1.48f;
                 if (b.size.y * ky > maxH) ky = maxH / b.size.y;
                 if (b.size.x * kx > cls.wid * 1.04f) kx = (cls.wid * 1.04f) / b.size.x;
             }
-            else if (cls.id == "van" || cls.id == "ambulance" || cls.id == "delivery")
+            else if ((cls.id == "van" || cls.id == "ambulance" || cls.id == "delivery") && !BespokeNigerianVehicles.Contains(name))
             {
                 float maxH = 2.05f;
                 if (b.size.y * ky > maxH) ky = maxH / b.size.y;
@@ -166,7 +174,7 @@ namespace Rise.Vehicles
             model.transform.localPosition = new Vector3(-(b.center.x - go.transform.position.x), -(b.min.y - go.transform.position.y), -(b.center.z - go.transform.position.z));
             b = Measure(model, tight);
             var ws = new List<Transform>();
-            foreach (var t in model.GetComponentsInChildren<Transform>()) if (t.name.StartsWith("wheel-") && ws.Count < 4) ws.Add(t);   // Kenney names its wheels; the Lagos models bake them into the body
+            foreach (var t in model.GetComponentsInChildren<Transform>()) if (t.name.StartsWith("wheel-") && ws.Count < 8) ws.Add(t);   // Kenney & Blender hero vehicles name spinning wheel nodes "wheel-*"
             wheels = ws.ToArray();
             foreach (var c in model.GetComponentsInChildren<Collider>()) { if (Application.isPlaying) Object.Destroy(c); else Object.DestroyImmediate(c); }
             var info = go.AddComponent<VehicleModelInfo>(); info.Model = name; info.Height = b.size.y; info.Length = b.size.z; info.Width = b.size.x;
@@ -366,6 +374,13 @@ namespace Rise.Vehicles
         // Applies authentic Lagos vehicle colours, metallic PBR clear-coats, stripes, lightbars and signage to GLB models.
         static void ApplyVehicleFinish(Transform root, GameObject model, VehicleClassData cls, string modelName, Vector3 size, System.Random rng)
         {
+            if (BespokeNigerianVehicles.Contains(modelName))
+            {
+                // Bespoke Blender Nigerian hero vehicles carry sculpted multi-material liveries, stripes, Lightbars & emissive lamps;
+                // only recolor CarPaint when npf_hilux_patrol is deployed in Nigerian Army Olive Drab.
+                if (cls.id == "army") PaintBodyMaterials(model, "#3b5323", 0.42f, 0.15f);
+                return;
+            }
             float wid = size.x, h = size.y, len = size.z;
             switch (cls.id)
             {
